@@ -71,14 +71,13 @@ func (p *PubSubMessageConsumer) handleMessage(
 	handler messaging.MessageHandler[messaging.Message],
 ) nats.MsgHandler {
 	return func(nm *nats.Msg) {
-		m := p.deserializeOrTerm(nm)
+		m := p.deserialize(nm)
 		if m == nil {
 			return
 		}
 
 		msgCtx := p.propagateTracingContext(ctx, nm)
 		if err := handler.Handle(msgCtx, m); err != nil {
-			// TODO: decide whether to Term or Nak based on error type
 			p.errHandle(m, fmt.Errorf("failed to handle message: %w", err))
 			return
 		}
@@ -90,7 +89,7 @@ func (p *PubSubMessageConsumer) handleMessageWithReply(
 	handler messaging.MessageHandlerWithReply[messaging.Message, messaging.Message],
 ) nats.MsgHandler {
 	return func(nm *nats.Msg) {
-		m := p.deserializeOrTerm(nm)
+		m := p.deserialize(nm)
 		if m == nil {
 			return
 		}
@@ -98,7 +97,6 @@ func (p *PubSubMessageConsumer) handleMessageWithReply(
 		msgCtx := p.propagateTracingContext(ctx, nm)
 		reply, err := handler.Handle(msgCtx, m)
 		if err != nil {
-			// TODO: decide whether to Term or Nak based on error type
 			p.errHandle(m, fmt.Errorf("failed to handle message: %w", err))
 			return
 		}
@@ -108,7 +106,6 @@ func (p *PubSubMessageConsumer) handleMessageWithReply(
 		}
 
 		if replyErr := p.sendReply(msgCtx, nm, reply); replyErr != nil {
-			// sendReply already handled error reporting and termination.
 			return
 		}
 	}
@@ -129,7 +126,9 @@ func (p *PubSubMessageConsumer) sendReply(msgCtx context.Context, nm *nats.Msg, 
 	}
 
 	headers := nats.Header{}
-	p.cfg.OTELPropagator.Inject(msgCtx, propagation.HeaderCarrier(headers))
+	if p.cfg.OTELPropagator != nil {
+		p.cfg.OTELPropagator.Inject(msgCtx, propagation.HeaderCarrier(headers))
+	}
 
 	if respondErr := nm.RespondMsg(&nats.Msg{
 		Subject: nm.Reply,
@@ -152,26 +151,23 @@ func (p *PubSubMessageConsumer) unsubscribeFn(subject string, sub *nats.Subscrip
 	}
 }
 
-func (p *PubSubMessageConsumer) deserializeOrTerm(nm *nats.Msg) messaging.Message {
+func (p *PubSubMessageConsumer) deserialize(nm *nats.Msg) messaging.Message {
 	m, err := p.cfg.Deserializer.Deserialize(nm.Data)
 	if err != nil {
 		p.errHandle(nil, fmt.Errorf("failed to deserialize message: %w", err))
-		if termErr := nm.Term(); termErr != nil {
-			p.errHandle(nil, fmt.Errorf("failed to term message: %w", termErr))
-		}
 		return nil
 	}
 	if m == nil {
 		p.errHandle(nil, errors.New("nil message after deserialization"))
-		if termErr := nm.Term(); termErr != nil {
-			p.errHandle(nil, fmt.Errorf("failed to term message: %w", termErr))
-		}
 		return nil
 	}
 	return m
 }
 
 func (p *PubSubMessageConsumer) propagateTracingContext(parent context.Context, nm *nats.Msg) context.Context {
+	if p.cfg.OTELPropagator == nil {
+		return parent
+	}
 	return p.cfg.OTELPropagator.Extract(parent, propagation.HeaderCarrier(nm.Header))
 }
 

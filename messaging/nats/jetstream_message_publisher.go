@@ -25,6 +25,10 @@ func NewJetStreamMessagePublisher(
 	streamName string,
 	opts ...JetStreamMessagePublisherConfiger,
 ) (*JetstreamMessagePublisher, error) {
+	if err := validateInputs(js, streamName); err != nil {
+		return nil, err
+	}
+
 	cfg := NewJetStreamMessagePublisherConfig(opts...)
 
 	p := &JetstreamMessagePublisher{
@@ -100,7 +104,9 @@ func (p *JetstreamMessagePublisher) PublishRequest(ctx context.Context, msg mess
 		replyHeaderKey: []string{replySubject},
 	}
 	// Inject tracing headers
-	p.cfg.OTELPropagator.Inject(ctx, propagation.HeaderCarrier(headers))
+	if p.cfg.OTELPropagator != nil {
+		p.cfg.OTELPropagator.Inject(ctx, propagation.HeaderCarrier(headers))
+	}
 
 	jsMsg := &nats.Msg{
 		Subject: msgSubject,
@@ -123,26 +129,62 @@ func (p *JetstreamMessagePublisher) PublishRequest(ctx context.Context, msg mess
 		return nil, fmt.Errorf("failed to publish request message: %w", err)
 	}
 
-	// Create a temporary consumer to receive the reply
-	// TODO: make consumer configuration customizable
+	maxWait := p.cfg.MaxReplyWait
+	if maxWait <= 0 {
+		maxWait = defaultMaxReplyWait
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return nil, ctx.Err()
+		}
+		if remaining < maxWait {
+			maxWait = remaining
+		}
+	}
+
+	consumerName := consumerNameFromMessageType(msg.MessageType()) + fmt.Sprintf("_reply_%d", pubAck.Sequence)
+	// Create a temporary consumer to receive the reply with an InactiveThreshold safety net.
 	consumerCfg := jetstream.ConsumerConfig{
-		Name:          consumerNameFromMessageType(msg.MessageType()) + fmt.Sprintf("_reply_%d", pubAck.Sequence),
-		DeliverPolicy: jetstream.DeliverAllPolicy,
-		AckPolicy:     jetstream.AckExplicitPolicy,
-		MaxDeliver:    5,
-		FilterSubject: replySubject,
-		BackOff:       []time.Duration{time.Second, 2 * time.Second, 5 * time.Second},
+		Name:              consumerName,
+		DeliverPolicy:     jetstream.DeliverAllPolicy,
+		AckPolicy:         jetstream.AckExplicitPolicy,
+		MaxDeliver:        5,
+		FilterSubject:     replySubject,
+		InactiveThreshold: maxWait + 5*time.Second,
+		BackOff:           []time.Duration{time.Second, 2 * time.Second, 5 * time.Second},
 	}
 
 	consumer, err := p.js.CreateConsumer(ctx, p.streamName, consumerCfg)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create consumer for reply: %w", err)
 	}
+	defer func() {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = p.js.DeleteConsumer(cleanupCtx, p.streamName, consumerName)
+	}()
 
-	// Receive the reply message
-	replyMsg, err := consumer.Next(jetstream.FetchMaxWait(p.cfg.MaxReplyWait))
-	if err != nil {
-		return nil, fmt.Errorf("failed to receive reply message: %w", err)
+	// Receive the reply message while respecting ctx cancellation.
+	type nextResult struct {
+		msg jetstream.Msg
+		err error
+	}
+	resCh := make(chan nextResult, 1)
+	go func() {
+		m, nextErr := consumer.Next(jetstream.FetchMaxWait(maxWait))
+		resCh <- nextResult{msg: m, err: nextErr}
+	}()
+
+	var replyMsg jetstream.Msg
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case res := <-resCh:
+		if res.err != nil {
+			return nil, fmt.Errorf("failed to receive reply message: %w", res.err)
+		}
+		replyMsg = res.msg
 	}
 
 	// Deserialize the reply message

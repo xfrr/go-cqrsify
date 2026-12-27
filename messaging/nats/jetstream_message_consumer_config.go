@@ -5,6 +5,7 @@ import (
 
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/xfrr/go-cqrsify/messaging"
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 )
 
@@ -35,7 +36,7 @@ func NewJetStreamMessageConsumerConfig(opts ...JetStreamMessageConsumerConfiger[
 		ConsumerConfig: jetstream.ConsumerConfig{},
 		Serializer:     messaging.DefaultJSONSerializer,
 		Deserializer:   messaging.DefaultJSONDeserializer,
-		OTELPropagator: propagation.NewCompositeTextMapPropagator(),
+		OTELPropagator: otel.GetTextMapPropagator(),
 	}
 	for _, opt := range opts {
 		opt.apply(cfg)
@@ -50,7 +51,7 @@ func NewJetStreamOrderedMessageConsumerConfig(opts ...JetStreamMessageConsumerCo
 		ConsumerConfig: jetstream.OrderedConsumerConfig{},
 		Serializer:     messaging.DefaultJSONSerializer,
 		Deserializer:   messaging.DefaultJSONDeserializer,
-		OTELPropagator: propagation.NewCompositeTextMapPropagator(),
+		OTELPropagator: otel.GetTextMapPropagator(),
 	}
 	for _, opt := range opts {
 		opt.apply(cfg)

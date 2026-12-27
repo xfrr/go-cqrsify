@@ -147,7 +147,21 @@ func (s *ServeHTTPSuite) Test_PublishError_DefaultsTo500() {
 	h.ServeHTTP(rr, req)
 
 	s.Equal(http.StatusInternalServerError, rr.Code)
+	s.NotContains(string(readBody(s.T(), rr)), "something went wrong", "default 500 must not leak internal error details")
 	s.Len(pub.PublishCalls(), 1)
+}
+
+func (s *ServeHTTPSuite) Test_BodyTooLarge_Returns413() {
+	pub := &messagingmock.MessagePublisher{}
+	h := messaginghttp.NewMessageHandler(pub, messaginghttp.WithMaxBodyBytes(16))
+
+	rr := httptest.NewRecorder()
+	req := newJSONAPIRequest(s.T(), []byte(`{"data":{"type":"ping","attributes":{"payload":"this exceeds 16 bytes"}}}`))
+
+	h.ServeHTTP(rr, req)
+
+	s.Equal(http.StatusRequestEntityTooLarge, rr.Code)
+	s.Zero(pub.PublishCalls())
 }
 
 func TestRegisterJSONAPIMessageDecoder_DuplicateReturnsError(t *testing.T) {

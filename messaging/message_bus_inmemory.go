@@ -34,6 +34,7 @@ type InMemoryMessageBus struct {
 	// lifecycle
 	closed  bool
 	closeMu sync.Mutex
+	pubWg   sync.WaitGroup
 	wg      sync.WaitGroup
 }
 
@@ -87,15 +88,30 @@ func (b *InMemoryMessageBus) Publish(ctx context.Context, msgs ...Message) error
 	if len(msgs) == 0 {
 		return errors.New("no messages to publish")
 	}
+	for _, msg := range msgs {
+		if msg == nil {
+			return errors.New("message cannot be nil")
+		}
+	}
 
-	// Snapshot handlers outside of lock to avoid running user code while locked.
+	// Snapshot handlers for the published message types under RLock and track in-flight
+	// publishes via pubWg so Close() waits for all enqueues before closing b.queue.
 	b.mu.RLock()
 	if b.closed {
 		b.mu.RUnlock()
 		return ErrPublishOnClosedBus
 	}
-	snap := make(map[string][]MessageHandler[Message], len(b.handlers))
-	for mt, entries := range b.handlers {
+	b.pubWg.Add(1)
+	snap := make(map[string][]MessageHandler[Message], len(msgs))
+	for _, msg := range msgs {
+		mt := msg.MessageType()
+		if _, already := snap[mt]; already {
+			continue
+		}
+		entries := b.handlers[mt]
+		if len(entries) == 0 {
+			continue
+		}
 		cp := make([]MessageHandler[Message], len(entries))
 		for i := range entries {
 			cp[i] = entries[i].h
@@ -103,6 +119,7 @@ func (b *InMemoryMessageBus) Publish(ctx context.Context, msgs ...Message) error
 		snap[mt] = cp
 	}
 	b.mu.RUnlock()
+	defer b.pubWg.Done()
 
 	for _, msg := range msgs {
 		handlers := snap[msg.MessageType()]
@@ -125,6 +142,10 @@ func (b *InMemoryMessageBus) Publish(ctx context.Context, msgs ...Message) error
 }
 
 func (b *InMemoryMessageBus) PublishRequest(ctx context.Context, msg Message) (Message, error) {
+	if msg == nil {
+		return nil, errors.New("message cannot be nil")
+	}
+
 	b.mu.RLock()
 	if b.closed {
 		b.mu.RUnlock()
@@ -191,9 +212,17 @@ func (b *InMemoryMessageBus) enqueue(ctx context.Context, h MessageHandler[Messa
 }
 
 func (b *InMemoryMessageBus) Subscribe(_ context.Context, h MessageHandler[Message]) (UnsubscribeFunc, error) {
+	if h == nil {
+		return nil, errors.New("handler cannot be nil")
+	}
+
 	refs := make([]subRef, 0, len(b.opts.Subjects))
 
 	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return nil, errors.New("cannot subscribe on closed bus")
+	}
 	for _, subject := range b.opts.Subjects {
 		id := b.addHandlerLocked(subject, h)
 		refs = append(refs, subRef{subject: subject, id: id})
@@ -206,15 +235,26 @@ func (b *InMemoryMessageBus) Subscribe(_ context.Context, h MessageHandler[Messa
 }
 
 func (b *InMemoryMessageBus) SubscribeWithReply(_ context.Context, h MessageHandlerWithReply[Message, MessageReply]) (UnsubscribeFunc, error) {
+	if h == nil {
+		return nil, errors.New("handler cannot be nil")
+	}
+
 	wrapped := wrapMessageHandlerWithReply(h)
 	refs := make([]subRef, 0, len(b.opts.Subjects))
 
 	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return nil, errors.New("cannot subscribe on closed bus")
+	}
+	// Pre-check all subjects before mutating b.handlers so registration is atomic.
 	for _, subject := range b.opts.Subjects {
 		if hs := b.handlers[subject]; len(hs) > 0 {
 			b.mu.Unlock()
 			return nil, errors.New("reply handler already exists for message type: " + subject)
 		}
+	}
+	for _, subject := range b.opts.Subjects {
 		id := b.addHandlerLocked(subject, wrapped)
 		refs = append(refs, subRef{subject: subject, id: id})
 	}
@@ -230,12 +270,16 @@ func (b *InMemoryMessageBus) Close() error {
 	defer b.closeMu.Unlock()
 
 	b.mu.Lock()
-	defer b.mu.Unlock()
-
 	if b.closed {
+		b.mu.Unlock()
 		return nil
 	}
 	b.closed = true
+	b.mu.Unlock()
+
+	// Wait for in-flight Publish calls to finish enqueueing before closing the queue,
+	// without holding b.mu so running workers can still Subscribe/Unsubscribe freely.
+	b.pubWg.Wait()
 
 	if b.queue != nil {
 		close(b.queue)
@@ -245,7 +289,9 @@ func (b *InMemoryMessageBus) Close() error {
 }
 
 func (b *InMemoryMessageBus) Use(mw ...MessageHandlerMiddleware) {
+	b.mu.Lock()
 	b.mw = append(b.mw, mw...)
+	b.mu.Unlock()
 }
 
 func (b *InMemoryMessageBus) addWorker(id int) {
@@ -262,8 +308,12 @@ func (b *InMemoryMessageBus) addWorker(id int) {
 }
 
 func (b *InMemoryMessageBus) wrap(h MessageHandler[Message]) MessageHandler[Message] {
-	for i := len(b.mw) - 1; i >= 0; i-- {
-		h = b.mw[i](h)
+	b.mu.RLock()
+	mws := append([]MessageHandlerMiddleware(nil), b.mw...)
+	b.mu.RUnlock()
+
+	for i := len(mws) - 1; i >= 0; i-- {
+		h = mws[i](h)
 	}
 	return h
 }

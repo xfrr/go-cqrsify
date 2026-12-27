@@ -14,12 +14,20 @@ type CommandHandlerWithReplyTypedRouter struct {
 
 // NewCommandHandlerTypedRouter creates a new CommandHandlerTypedRouter.
 func NewCommandHandlerTypedRouter() *CommandHandlerTypedRouter {
-	return &CommandHandlerTypedRouter{*NewMessageHandlerTypedRouter[Command]()}
+	return &CommandHandlerTypedRouter{
+		MessageHandlerTypedRouter: MessageHandlerTypedRouter[Command]{
+			byType: make(map[string][]MessageHandler[Command]),
+		},
+	}
 }
 
 // NewCommandHandlerWithReplyTypedRouter creates a new CommandHandlerWithReplyTypedRouter.
 func NewCommandHandlerWithReplyTypedRouter() *CommandHandlerWithReplyTypedRouter {
-	return &CommandHandlerWithReplyTypedRouter{*NewMessageHandlerWithReplyTypedRouter[Command, CommandReply]()}
+	return &CommandHandlerWithReplyTypedRouter{
+		MessageHandlerWithReplyTypedRouter: MessageHandlerWithReplyTypedRouter[Command, CommandReply]{
+			byType: make(map[string][]MessageHandlerWithReply[Command, CommandReply]),
+		},
+	}
 }
 
 func (r *CommandHandlerTypedRouter) Handle(ctx context.Context, cmd Message) error {

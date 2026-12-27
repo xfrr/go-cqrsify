@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/xfrr/go-cqrsify/messaging"
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 )
 
@@ -66,7 +67,7 @@ func defaultJetStreamMessagePublisherConfig() *JetStreamMessagePublisherConfig {
 		Serializer:          messaging.DefaultJSONSerializer,
 		Deserializer:        messaging.DefaultJSONDeserializer,
 		MessageTTLMapping:   make(map[string]time.Duration),
-		OTELPropagator:      propagation.NewCompositeTextMapPropagator(),
+		OTELPropagator:      otel.GetTextMapPropagator(),
 	}
 }
 

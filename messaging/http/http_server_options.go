@@ -4,11 +4,27 @@ import (
 	"time"
 )
 
+const (
+	defaultServerReadHeaderTimeout = 5 * time.Second
+	defaultServerReadTimeout       = 15 * time.Second
+	defaultServerWriteTimeout      = 15 * time.Second
+	defaultServerIdleTimeout       = 60 * time.Second
+)
+
 type ServerConfig struct {
 	ReadTimeout       time.Duration
 	ReadHeaderTimeout time.Duration
 	WriteTimeout      time.Duration
 	IdleTimeout       time.Duration
+}
+
+func defaultServerConfig() ServerConfig {
+	return ServerConfig{
+		ReadHeaderTimeout: defaultServerReadHeaderTimeout,
+		ReadTimeout:       defaultServerReadTimeout,
+		WriteTimeout:      defaultServerWriteTimeout,
+		IdleTimeout:       defaultServerIdleTimeout,
+	}
 }
 
 type ServerOption func(*ServerConfig)

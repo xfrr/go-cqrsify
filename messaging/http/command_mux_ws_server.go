@@ -5,7 +5,7 @@ import (
 )
 
 // NewCommandWebsocketServer creates a new CommandWebsocketServer with the given CommandBus and options.
-func NewCommandWebsocketServer(cmdbus messaging.CommandBus) *MessageWebsocketServer {
+func NewCommandWebsocketServer(cmdbus messaging.CommandBus, opts ...MessageWebsocketServerOption) *MessageWebsocketServer {
 	handler := NewCommandHandler(cmdbus)
-	return newMessageWebsocketServer(handler)
+	return newMessageWebsocketServer(handler, opts...)
 }

@@ -2,6 +2,7 @@ package messagingnats
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/nats-io/nats.go"
@@ -9,7 +10,7 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 )
 
-// PubSubMessagePublisher is a publisher that uses NATS JetStream.
+// PubSubMessagePublisher is a publisher that uses NATS core Pub/Sub.
 type PubSubMessagePublisher struct {
 	conn *nats.Conn
 	cfg  PubSubMessagePublisherConfig
@@ -19,6 +20,10 @@ func NewPubSubMessagePublisher(
 	conn *nats.Conn,
 	opts ...PubSubMessagePublisherConfiger,
 ) (*PubSubMessagePublisher, error) {
+	if conn == nil {
+		return nil, errors.New("nats connection cannot be nil")
+	}
+
 	cfg := NewPubSubMessagePublisherConfig(opts...)
 
 	p := &PubSubMessagePublisher{
@@ -34,8 +39,10 @@ func (p *PubSubMessagePublisher) Publish(ctx context.Context, messages ...messag
 	for _, msg := range messages {
 		data, err := p.cfg.Serializer.Serialize(msg)
 		if err != nil {
-			p.cfg.ErrorHandler.Handle(msg, fmt.Errorf("failed to serialize message: %w", err))
-			continue
+			if p.cfg.ErrorHandler != nil {
+				p.cfg.ErrorHandler.Handle(msg, fmt.Errorf("failed to serialize message: %w", err))
+			}
+			return fmt.Errorf("failed to serialize message: %w", err)
 		}
 
 		subject := p.cfg.SubjectBuilder.Build(msg)
@@ -45,16 +52,17 @@ func (p *PubSubMessagePublisher) Publish(ctx context.Context, messages ...messag
 
 		// Inject tracing context into message headers
 		headers := nats.Header{}
-		p.cfg.OTELPropagator.Inject(ctx, propagation.HeaderCarrier(headers))
+		if p.cfg.OTELPropagator != nil {
+			p.cfg.OTELPropagator.Inject(ctx, propagation.HeaderCarrier(headers))
+		}
 
-		msg := &nats.Msg{
+		nmsg := &nats.Msg{
 			Subject: subject,
 			Data:    data,
 			Header:  headers,
 		}
 
-		err = p.conn.PublishMsg(msg)
-		if err != nil {
+		if err = p.conn.PublishMsg(nmsg); err != nil {
 			return err
 		}
 	}
@@ -84,7 +92,9 @@ func (p *PubSubMessagePublisher) PublishRequest(ctx context.Context, msg messagi
 		replyHeaderKey: []string{replySubject},
 	}
 	// Inject tracing headers
-	p.cfg.OTELPropagator.Inject(ctx, propagation.HeaderCarrier(headers))
+	if p.cfg.OTELPropagator != nil {
+		p.cfg.OTELPropagator.Inject(ctx, propagation.HeaderCarrier(headers))
+	}
 
 	nmsg := &nats.Msg{
 		Subject: msgSubject,

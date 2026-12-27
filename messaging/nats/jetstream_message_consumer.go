@@ -152,7 +152,9 @@ func (p *JetStreamMessageConsumer[T]) SubscribeWithReply(
 
 		headers := nats.Header{}
 		// Inject tracing context into reply message headers
-		p.cfg.OTELPropagator.Inject(msgCtx, propagation.HeaderCarrier(headers))
+		if p.cfg.OTELPropagator != nil {
+			p.cfg.OTELPropagator.Inject(msgCtx, propagation.HeaderCarrier(headers))
+		}
 
 		// Create the reply message
 		natsReplyMsg := &nats.Msg{
@@ -209,6 +211,9 @@ func (p *JetStreamMessageConsumer[T]) deserializeMessage(jmsg jetstream.Msg) mes
 }
 
 func (p *JetStreamMessageConsumer[T]) propagateTracingContext(parent context.Context, jmsg jetstream.Msg) context.Context {
+	if p.cfg.OTELPropagator == nil {
+		return parent
+	}
 	return p.cfg.OTELPropagator.Extract(parent, propagation.HeaderCarrier(jmsg.Headers()))
 }
 

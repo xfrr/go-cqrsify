@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/xfrr/go-cqrsify/pkg/apix"
 	"github.com/xfrr/go-cqrsify/pkg/apix/jsonschema"
@@ -75,8 +76,26 @@ func JSONAPISchemaFilepathResolver(baseURI string) func(r *http.Request) (string
 		if msgType == "" {
 			return "", errors.New("missing type in JSON:API document data")
 		}
+		if !isSafeSchemaMessageType(msgType) {
+			return "", fmt.Errorf("invalid message type %q for schema resolution", msgType)
+		}
 
-		path := baseURI + "/" + msgType + ".schema.json"
+		path := strings.TrimRight(baseURI, "/") + "/" + msgType + ".schema.json"
 		return path, nil
 	}
+}
+
+// isSafeSchemaMessageType ensures msgType is a single path segment and cannot
+// traverse outside the configured baseURI.
+func isSafeSchemaMessageType(msgType string) bool {
+	if msgType == "." || msgType == ".." {
+		return false
+	}
+	if strings.Contains(msgType, "..") {
+		return false
+	}
+	if strings.ContainsAny(msgType, `/\:`+"\x00") {
+		return false
+	}
+	return true
 }

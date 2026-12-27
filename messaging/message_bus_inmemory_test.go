@@ -231,3 +231,120 @@ func (s *InMemoryMessageBusTestSuite) TestNewMessageBus_SubscribeAndPublish_Work
 	err = unsub()
 	s.Require().NoError(err)
 }
+
+func (s *InMemoryMessageBusTestSuite) TestAsyncPublishCloseAndUse_NoRaceOrPanic() {
+	const subject = "test.message.async.race"
+
+	bus := messaging.NewInMemoryMessageBus(
+		messaging.ConfigureInMemoryMessageBusSubjects(subject),
+		messaging.ConfigureInMemoryMessageBusAsyncWorkers(4),
+		messaging.ConfigureInMemoryMessageBusQueueBufferSize(16),
+	)
+
+	_, err := bus.Subscribe(
+		s.T().Context(),
+		messaging.MessageHandlerFn[messaging.Message](func(_ context.Context, _ messaging.Message) error {
+			return nil
+		}),
+	)
+	s.Require().NoError(err)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 50 {
+			_ = bus.Publish(s.T().Context(), messaging.NewMessage(subject))
+		}
+	}()
+
+	go func() {
+		bus.Use(func(next messaging.MessageHandler[messaging.Message]) messaging.MessageHandler[messaging.Message] {
+			return next
+		})
+	}()
+
+	s.Require().NoError(bus.Close())
+	<-done
+}
+
+func (s *InMemoryMessageBusTestSuite) TestAsyncWorkerUnsubscribeDuringClose_NoDeadlock() {
+	const subject = "test.message.async.deadlock"
+
+	bus := messaging.NewInMemoryMessageBus(
+		messaging.ConfigureInMemoryMessageBusSubjects(subject),
+		messaging.ConfigureInMemoryMessageBusAsyncWorkers(1),
+		messaging.ConfigureInMemoryMessageBusQueueBufferSize(4),
+	)
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var unsub messaging.UnsubscribeFunc
+	var err error
+
+	unsub, err = bus.Subscribe(
+		s.T().Context(),
+		messaging.MessageHandlerFn[messaging.Message](func(_ context.Context, _ messaging.Message) error {
+			close(started)
+			<-release
+			return unsub()
+		}),
+	)
+	s.Require().NoError(err)
+
+	s.Require().NoError(bus.Publish(s.T().Context(), messaging.NewMessage(subject)))
+	<-started
+
+	closed := make(chan error, 1)
+	go func() {
+		closed <- bus.Close()
+	}()
+
+	close(release)
+	s.Require().NoError(<-closed)
+}
+
+func (s *InMemoryMessageBusTestSuite) TestSubscribeWithReply_AtomicOnDuplicate() {
+	bus := messaging.NewInMemoryMessageBus(
+		messaging.ConfigureInMemoryMessageBusSubjects("subj.a", "subj.b"),
+	)
+
+	unsub, err := bus.SubscribeWithReply(
+		s.T().Context(),
+		messaging.MessageHandlerWithReplyFn[messaging.Message, messaging.MessageReply](
+			func(_ context.Context, msg messaging.Message) (messaging.MessageReply, error) {
+				return msg, nil
+			},
+		),
+	)
+	s.Require().NoError(err)
+
+	// Second registration must fail.
+	_, err = bus.SubscribeWithReply(
+		s.T().Context(),
+		messaging.MessageHandlerWithReplyFn[messaging.Message, messaging.MessageReply](
+			func(_ context.Context, msg messaging.Message) (messaging.MessageReply, error) {
+				return msg, nil
+			},
+		),
+	)
+	s.Require().Error(err)
+	s.Require().NoError(unsub())
+}
+
+func (s *InMemoryMessageBusTestSuite) TestPublishAndSubscribe_NilGuards() {
+	bus := messaging.NewInMemoryMessageBus(
+		messaging.ConfigureInMemoryMessageBusSubjects("subj"),
+	)
+
+	_, err := bus.Subscribe(s.T().Context(), nil)
+	s.Require().Error(err)
+
+	_, err = bus.SubscribeWithReply(s.T().Context(), nil)
+	s.Require().Error(err)
+
+	err = bus.Publish(s.T().Context(), nil)
+	s.Require().Error(err)
+
+	_, err = bus.PublishRequest(s.T().Context(), nil)
+	s.Require().Error(err)
+}

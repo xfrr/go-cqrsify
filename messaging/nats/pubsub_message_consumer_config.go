@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/xfrr/go-cqrsify/messaging"
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 )
 
@@ -43,7 +44,7 @@ func defaultPubSubMessageConsumerConfig() *PubSubMessageConsumerConfig {
 		ErrorHandler:   messaging.DefaultErrorHandler,
 		Serializer:     messaging.DefaultJSONSerializer,
 		Deserializer:   messaging.DefaultJSONDeserializer,
-		OTELPropagator: propagation.NewCompositeTextMapPropagator(),
+		OTELPropagator: otel.GetTextMapPropagator(),
 	}
 }
 

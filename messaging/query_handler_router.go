@@ -9,7 +9,11 @@ type QueryHandlerTypedRouter struct {
 
 // NewQueryHandlerTypedRouter creates a new QueryHandlerTypedRouter.
 func NewQueryHandlerTypedRouter() *QueryHandlerTypedRouter {
-	return &QueryHandlerTypedRouter{*NewMessageHandlerWithReplyTypedRouter[Query, QueryReply]()}
+	return &QueryHandlerTypedRouter{
+		MessageHandlerWithReplyTypedRouter: MessageHandlerWithReplyTypedRouter[Query, QueryReply]{
+			byType: make(map[string][]MessageHandlerWithReply[Query, QueryReply]),
+		},
+	}
 }
 
 func (r *QueryHandlerTypedRouter) Handle(ctx context.Context, msg Message) (MessageReply, error) {

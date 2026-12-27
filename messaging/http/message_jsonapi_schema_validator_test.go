@@ -131,6 +131,28 @@ func (s *JSONAPISchemaFilepathResolverSuite) Test_Resolver_AllowsRepeatedDownstr
 	s.JSONEq(body, string(b2))
 }
 
+func (s *JSONAPISchemaFilepathResolverSuite) Test_Resolver_Error_PathTraversalRejected() {
+	cases := []string{
+		`../secret`,
+		`../../etc/passwd`,
+		`a/b`,
+		`a\b`,
+		`..`,
+		`.`,
+		`a..b`,
+		`foo:bar`,
+	}
+
+	for _, tc := range cases {
+		s.Run(tc, func() {
+			req := s.makeReq(`{"data":{"type":` + `"` + strings.ReplaceAll(tc, `\`, `\\`) + `"` + `}}`)
+			path, err := s.resolver(req)
+			s.Require().Error(err)
+			s.Empty(path)
+		})
+	}
+}
+
 func TestJSONAPISchemaFilepathResolverSuite(t *testing.T) {
 	t.Parallel()
 	suite.Run(t, new(JSONAPISchemaFilepathResolverSuite))

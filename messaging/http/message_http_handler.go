@@ -101,7 +101,7 @@ func (handler *MessageHandler) handleDispatchError(w http.ResponseWriter, err er
 		apix.WriteProblem(w, handler.errorMapper(err))
 		return
 	}
-	apix.WriteProblem(w, apix.NewInternalServerErrorProblem(err.Error()))
+	apix.WriteProblem(w, apix.NewInternalServerErrorProblem("internal server error"))
 }
 
 func (handler *MessageHandler) decodeMessageFromHTTPRequest(r *http.Request) (messaging.Message, *apix.Problem) {
@@ -129,6 +129,15 @@ func (handler *MessageHandler) decodeJSONAPIMessage(r *http.Request, encoding HT
 	// Read entire (bounded) body so we can unmarshal multiple times.
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			problem := apix.NewProblem(
+				http.StatusRequestEntityTooLarge,
+				http.StatusText(http.StatusRequestEntityTooLarge),
+				"request body too large",
+			)
+			return nil, &problem
+		}
 		problem := apix.NewBadRequestProblem(fmt.Sprintf("failed to read request body: %s", err))
 		return nil, &problem
 	}
