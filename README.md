@@ -17,7 +17,10 @@ Lightweight, easy-to-use Go library designed to facilitate the implementation of
 | `domain/inmemory` | Thread-safe generic in-memory repositories with optimistic concurrency control. |
 | `domain/policy` | Concurrency-safe, composable business rule policies (`Engine`, `CompositePolicy`, `ConditionalPolicy`). |
 | `domain/value-object` | Immutable, self-validating value objects (`Identifier`, `Money`, `Email`, `Address`, `Coordinates`, `DateRange`, etc.). |
-| `messaging` | Command, Query, and Event buses (in-memory, HTTP/WS, and NATS Pub/Sub & JetStream). |
+| `messaging` | Command, Query, and Event buses (in-memory, typed routers, middlewares, `Hooks`/`SlogHooks`, JSON serialization). |
+| `messaging/http` | Standard `net/http` & WebSocket handlers (JSON:API & plain JSON) with JSON Schema validation; optional `messaging/http/gin` submodule. |
+| `messaging/nats` | NATS Core Pub/Sub (`QueueGroup`) & JetStream buses with error classification and reply error propagation. |
+| `messaging/otel` | OpenTelemetry tracing & metrics middlewares and metadata trace propagation for `messaging`. |
 | `saga` | Saga orchestration with compensation, retries, PostgreSQL store, and OpenTelemetry hooks. |
 | `uow` | Unit of Work abstraction with PostgreSQL transaction support. |
 | `pkg/retry` | Configurable retry with backoff, jitter, circuit/rate stoppers, and idempotency deduplication. |
@@ -37,6 +40,7 @@ go get github.com/xfrr/go-cqrsify
 ## Documentation & Examples
 
 - [Domain Package Guide](./docs/domain.md)
+- [Messaging Package Guide](./docs/messaging.md)
 - [Usage Overview](./docs/usage.md)
 - [Runnable Examples](./examples)
 

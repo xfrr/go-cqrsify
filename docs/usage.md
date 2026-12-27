@@ -14,6 +14,8 @@ Read the full [Domain Package Guide](domain.md) for API details, error handling,
 
 ## Messaging (CQRS & Event-Driven)
 
+Read the full [Messaging Package Guide](messaging.md) for API details, middlewares, observability, HTTP/Gin, and NATS patterns:
+
 - **Commands:** Check [examples/command](https://github.com/xfrr/go-cqrsify/tree/main/examples/command) and [examples/command-http-server](https://github.com/xfrr/go-cqrsify/tree/main/examples/command-http-server).
 - **Queries:** Check [examples/query](https://github.com/xfrr/go-cqrsify/tree/main/examples/query) and [examples/query-http-server](https://github.com/xfrr/go-cqrsify/tree/main/examples/query-http-server).
 - **Events:** Check [examples/event](https://github.com/xfrr/go-cqrsify/tree/main/examples/event).
