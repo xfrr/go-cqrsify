@@ -7,7 +7,10 @@ import (
 	"github.com/xfrr/go-cqrsify/messaging"
 )
 
-const replyHeaderKey = "Nats-Reply-Subject"
+const (
+	replyHeaderKey      = "Nats-Reply-Subject"
+	replyErrorHeaderKey = "Cqrsify-Reply-Error"
+)
 
 // Ensure JetstreamMessageBus implements the MessageBus interface.
 var _ messaging.MessageBus = (*JetStreamMessageBus)(nil)

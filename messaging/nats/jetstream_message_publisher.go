@@ -51,7 +51,9 @@ func (p *JetstreamMessagePublisher) Publish(ctx context.Context, msg ...messagin
 			jetstream.WithExpectStream(p.streamName),
 			jetstream.WithRetryAttempts(p.getRetryAttempts(m)),
 			jetstream.WithRetryWait(p.getRetryWaitDuration(m)),
-			jetstream.WithMsgTTL(p.getMessageTTL(m)),
+		}
+		if ttl := p.getMessageTTL(m); ttl > 0 {
+			opts = append(opts, jetstream.WithMsgTTL(ttl))
 		}
 		if m.MessageID() != "" {
 			opts = append(opts, jetstream.WithMsgID(m.MessageID()))
@@ -118,7 +120,9 @@ func (p *JetstreamMessagePublisher) PublishRequest(ctx context.Context, msg mess
 		jetstream.WithExpectStream(p.streamName),
 		jetstream.WithRetryAttempts(p.getRetryAttempts(msg)),
 		jetstream.WithRetryWait(p.getRetryWaitDuration(msg)),
-		jetstream.WithMsgTTL(p.getMessageTTL(msg)),
+	}
+	if ttl := p.getMessageTTL(msg); ttl > 0 {
+		opts = append(opts, jetstream.WithMsgTTL(ttl))
 	}
 	if msg.MessageID() != "" {
 		opts = append(opts, jetstream.WithMsgID(msg.MessageID()))
@@ -185,6 +189,12 @@ func (p *JetstreamMessagePublisher) PublishRequest(ctx context.Context, msg mess
 			return nil, fmt.Errorf("failed to receive reply message: %w", res.err)
 		}
 		replyMsg = res.msg
+	}
+
+	// Propagate remote handler error if present.
+	if errMsg := replyMsg.Headers().Get(replyErrorHeaderKey); errMsg != "" {
+		_ = replyMsg.Ack()
+		return nil, fmt.Errorf("remote handler error: %s", errMsg)
 	}
 
 	// Deserialize the reply message

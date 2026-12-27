@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/nats-io/nats.go"
 	"github.com/xfrr/go-cqrsify/messaging"
@@ -16,6 +17,9 @@ var _ messaging.MessageConsumer = (*PubSubMessageConsumer)(nil)
 type PubSubMessageConsumer struct {
 	conn *nats.Conn
 	cfg  PubSubMessageConsumerConfig
+
+	mu sync.RWMutex
+	mw []messaging.MessageHandlerMiddleware
 }
 
 func NewPubSubMessageConsumer(
@@ -34,6 +38,37 @@ func NewPubSubMessageConsumer(
 	}, nil
 }
 
+// Use registers one or more middlewares applied to consumed messages.
+func (p *PubSubMessageConsumer) Use(mw ...messaging.MessageHandlerMiddleware) {
+	p.mu.Lock()
+	p.mw = append(p.mw, mw...)
+	p.mu.Unlock()
+}
+
+func (p *PubSubMessageConsumer) wrap(h messaging.MessageHandler[messaging.Message]) messaging.MessageHandler[messaging.Message] {
+	p.mu.RLock()
+	mws := append([]messaging.MessageHandlerMiddleware(nil), p.mw...)
+	p.mu.RUnlock()
+
+	for i := len(mws) - 1; i >= 0; i-- {
+		h = mws[i](h)
+	}
+	return h
+}
+
+func (p *PubSubMessageConsumer) subscribeSubject(cb nats.MsgHandler) (string, *nats.Subscription, error) {
+	subject := p.cfg.Subject
+	if subject == "" {
+		subject = ">"
+	}
+	if p.cfg.QueueGroup != "" {
+		sub, err := p.conn.QueueSubscribe(subject, p.cfg.QueueGroup, cb)
+		return subject, sub, err
+	}
+	sub, err := p.conn.Subscribe(subject, cb)
+	return subject, sub, err
+}
+
 // Subscribe implements messaging.MessageConsumer.
 func (p *PubSubMessageConsumer) Subscribe(
 	ctx context.Context,
@@ -43,11 +78,11 @@ func (p *PubSubMessageConsumer) Subscribe(
 		return nil, errors.New("handler cannot be nil")
 	}
 
-	sub, err := p.conn.Subscribe(p.cfg.Subject, p.handleMessage(ctx, handler))
+	subject, sub, err := p.subscribeSubject(p.handleMessage(ctx, handler))
 	if err != nil {
-		return nil, fmt.Errorf("failed to subscribe to subject %q: %w", p.cfg.Subject, err)
+		return nil, fmt.Errorf("failed to subscribe to subject %q: %w", subject, err)
 	}
-	return p.unsubscribeFn(p.cfg.Subject, sub), nil
+	return p.unsubscribeFn(subject, sub), nil
 }
 
 // SubscribeWithReply implements messaging.MessageConsumerReplier.
@@ -59,11 +94,11 @@ func (p *PubSubMessageConsumer) SubscribeWithReply(
 		return nil, errors.New("handler cannot be nil")
 	}
 
-	sub, err := p.conn.Subscribe(p.cfg.Subject, p.handleMessageWithReply(ctx, handler))
+	subject, sub, err := p.subscribeSubject(p.handleMessageWithReply(ctx, handler))
 	if err != nil {
-		return nil, fmt.Errorf("failed to subscribe to subject %q: %w", p.cfg.Subject, err)
+		return nil, fmt.Errorf("failed to subscribe to subject %q: %w", subject, err)
 	}
-	return p.unsubscribeFn(p.cfg.Subject, sub), nil
+	return p.unsubscribeFn(subject, sub), nil
 }
 
 func (p *PubSubMessageConsumer) handleMessage(
@@ -77,7 +112,7 @@ func (p *PubSubMessageConsumer) handleMessage(
 		}
 
 		msgCtx := p.propagateTracingContext(ctx, nm)
-		if err := handler.Handle(msgCtx, m); err != nil {
+		if err := p.wrap(handler).Handle(msgCtx, m); err != nil {
 			p.errHandle(m, fmt.Errorf("failed to handle message: %w", err))
 			return
 		}
@@ -98,10 +133,13 @@ func (p *PubSubMessageConsumer) handleMessageWithReply(
 		reply, err := handler.Handle(msgCtx, m)
 		if err != nil {
 			p.errHandle(m, fmt.Errorf("failed to handle message: %w", err))
+			p.sendErrorReply(msgCtx, nm, err)
 			return
 		}
 		if reply == nil {
-			p.errHandle(m, errors.New("handler returned nil reply"))
+			nilErr := errors.New("handler returned nil reply")
+			p.errHandle(m, nilErr)
+			p.sendErrorReply(msgCtx, nm, nilErr)
 			return
 		}
 
@@ -109,6 +147,22 @@ func (p *PubSubMessageConsumer) handleMessageWithReply(
 			return
 		}
 	}
+}
+
+func (p *PubSubMessageConsumer) sendErrorReply(msgCtx context.Context, nm *nats.Msg, handleErr error) {
+	if nm.Reply == "" {
+		return
+	}
+	headers := nats.Header{
+		replyErrorHeaderKey: []string{handleErr.Error()},
+	}
+	if p.cfg.OTELPropagator != nil {
+		p.cfg.OTELPropagator.Inject(msgCtx, propagation.HeaderCarrier(headers))
+	}
+	_ = nm.RespondMsg(&nats.Msg{
+		Subject: nm.Reply,
+		Header:  headers,
+	})
 }
 
 // sendReply serializes the reply, injects tracing headers and sends the reply message;

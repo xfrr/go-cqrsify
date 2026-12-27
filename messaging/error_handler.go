@@ -1,6 +1,6 @@
 package messaging
 
-import "log"
+import "log/slog"
 
 // ErrorHandler defines a function type for handling errors that occur during message processing.
 type ErrorHandler interface {
@@ -15,12 +15,16 @@ func (f ErrorHandlerFunc) Handle(msg Message, err error) {
 	f(msg, err)
 }
 
-// DefaultErrorHandler is a basic implementation of ErrorHandler that logs the error.
+// DefaultErrorHandler is a basic implementation of ErrorHandler that logs the error using slog.
 var DefaultErrorHandler ErrorHandler = ErrorHandlerFunc(func(msg Message, err error) {
 	if msg == nil {
-		log.Printf("error processing message: %v", err)
+		slog.Error("error processing message", slog.Any("error", err))
 		return
 	}
 
-	log.Printf("error processing message %T: %v", msg, err)
+	slog.Error("error processing message",
+		slog.String("message_type", msg.MessageType()),
+		slog.String("message_id", msg.MessageID()),
+		slog.Any("error", err),
+	)
 })

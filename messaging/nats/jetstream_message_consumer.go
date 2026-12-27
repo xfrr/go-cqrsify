@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"sync"
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+	cqrsifyerrors "github.com/xfrr/go-cqrsify/errors"
 	"github.com/xfrr/go-cqrsify/messaging"
 	"go.opentelemetry.io/otel/propagation"
 )
@@ -23,6 +26,9 @@ type JetStreamMessageConsumer[T jetStreamConsumerConfig] struct {
 	streamName   string
 	cfg          JetStreamMessageConsumerConfig[T]
 	errorHandler messaging.ErrorHandler
+
+	mu sync.RWMutex
+	mw []messaging.MessageHandlerMiddleware
 }
 
 // NewJetStreamMessageConsumer creates a standard JetStream consumer.
@@ -65,6 +71,24 @@ func NewJetStreamOrderedMessageConsumer(
 	return newConsumer(js, consumer, streamName, config), nil
 }
 
+// Use registers one or more middlewares applied to consumed messages.
+func (p *JetStreamMessageConsumer[T]) Use(mw ...messaging.MessageHandlerMiddleware) {
+	p.mu.Lock()
+	p.mw = append(p.mw, mw...)
+	p.mu.Unlock()
+}
+
+func (p *JetStreamMessageConsumer[T]) wrap(h messaging.MessageHandler[messaging.Message]) messaging.MessageHandler[messaging.Message] {
+	p.mu.RLock()
+	mws := append([]messaging.MessageHandlerMiddleware(nil), p.mw...)
+	p.mu.RUnlock()
+
+	for _, mw := range slices.Backward(mws) {
+		h = mw(h)
+	}
+	return h
+}
+
 // Subscribe implements messaging.MessageConsumer.
 func (p *JetStreamMessageConsumer[T]) Subscribe(
 	ctx context.Context,
@@ -87,9 +111,13 @@ func (p *JetStreamMessageConsumer[T]) Subscribe(
 		// and create a new context for handling the message
 		msgCtx := p.propagateTracingContext(ctx, jmsg)
 
-		if err := handler.Handle(msgCtx, m); err != nil {
-			// TODO: decide whether to Nak or Term based on error type
-			p.errAndNak(jmsg, m, fmt.Errorf("failed to handle message: %w", err))
+		if err := p.wrap(handler).Handle(msgCtx, m); err != nil {
+			wrappedErr := fmt.Errorf("failed to handle message: %w", err)
+			if isPermanentHandlingError(err) {
+				p.errAndTerm(jmsg, m, "permanent_error", wrappedErr)
+			} else {
+				p.errAndNak(jmsg, m, wrappedErr)
+			}
 			return
 		}
 
@@ -129,8 +157,13 @@ func (p *JetStreamMessageConsumer[T]) SubscribeWithReply(
 
 		replyMsg, handleErr := handler.Handle(msgCtx, m)
 		if handleErr != nil {
-			// TODO: decide whether to Term or Nak based on error type
-			p.errAndTerm(jmsg, m, "message_handling_failed", fmt.Errorf("failed to handle message: %w", handleErr))
+			wrappedErr := fmt.Errorf("failed to handle message: %w", handleErr)
+			if cqrsifyerrors.IsRetryable(handleErr) || cqrsifyerrors.IsTemporary(handleErr) {
+				p.errAndNak(jmsg, m, wrappedErr)
+				return
+			}
+			p.sendErrorReply(msgCtx, jmsg, handleErr)
+			p.errAndTerm(jmsg, m, "message_handling_failed", wrappedErr)
 			return
 		}
 		if replyMsg == nil {
@@ -180,9 +213,43 @@ func (p *JetStreamMessageConsumer[T]) SubscribeWithReply(
 	return p.unsubscribeFn(cc), nil
 }
 
+func (p *JetStreamMessageConsumer[T]) sendErrorReply(msgCtx context.Context, jmsg jetstream.Msg, handleErr error) {
+	replySubject := jmsg.Headers().Get(replyHeaderKey)
+	if replySubject == "" {
+		return
+	}
+	headers := nats.Header{
+		replyErrorHeaderKey: []string{handleErr.Error()},
+	}
+	if p.cfg.OTELPropagator != nil {
+		p.cfg.OTELPropagator.Inject(msgCtx, propagation.HeaderCarrier(headers))
+	}
+	_, _ = p.js.PublishMsg(msgCtx, &nats.Msg{
+		Subject: replySubject,
+		Header:  headers,
+	})
+}
+
+func isPermanentHandlingError(err error) bool {
+	if cqrsifyerrors.IsRetryable(err) || cqrsifyerrors.IsTemporary(err) {
+		return false
+	}
+	if cqrsifyerrors.IsPermanent(err) {
+		return true
+	}
+	if errors.Is(err, messaging.ErrMessageIsNotCommand) ||
+		errors.Is(err, messaging.ErrMessageIsNotEvent) ||
+		errors.Is(err, messaging.ErrMessageIsNotQuery) {
+		return true
+	}
+	var invalidTypeErr messaging.InvalidMessageTypeError
+	return errors.As(err, &invalidTypeErr)
+}
+
 func (p *JetStreamMessageConsumer[T]) unsubscribeFn(sub jetstream.ConsumeContext) messaging.UnsubscribeFunc {
 	return func() error {
 		sub.Drain()
+		<-sub.Closed()
 		return nil
 	}
 }

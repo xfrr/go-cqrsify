@@ -9,8 +9,10 @@ import (
 )
 
 type PubSubMessageConsumerConfig struct {
-	// Subject is the NATS subject to subscribe to. If empty, subscribe to all subjects.
+	// Subject is the NATS subject to subscribe to. If empty, defaults to ">" (all subjects).
 	Subject string
+	// QueueGroup is an optional NATS queue group name for load-balanced consumption.
+	QueueGroup string
 	// MaxReplyWait is the maximum time to wait for a reply. If zero, a default of 2 seconds is used.
 	MaxReplyWait time.Duration
 	// SubjectBuilder is a function that builds the subject for a given message.
@@ -74,6 +76,13 @@ func WithPubSubConsumerErrorHandler(eh messaging.ErrorHandler) PubSubMessageCons
 func WithPubSubConsumerSubject(subject string) PubSubMessageConsumerConfiger {
 	return func(cfg *PubSubMessageConsumerConfig) {
 		cfg.Subject = subject
+	}
+}
+
+// WithPubSubConsumerQueueGroup sets the NATS queue group for load-balanced consumption.
+func WithPubSubConsumerQueueGroup(queueGroup string) PubSubMessageConsumerConfiger {
+	return func(cfg *PubSubMessageConsumerConfig) {
+		cfg.QueueGroup = queueGroup
 	}
 }
 

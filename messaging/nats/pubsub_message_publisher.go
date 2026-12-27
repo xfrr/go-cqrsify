@@ -120,6 +120,10 @@ func (p *PubSubMessagePublisher) PublishRequest(ctx context.Context, msg messagi
 		return nil, fmt.Errorf("failed to send request: %w", err)
 	}
 
+	if errMsg := natsMsg.Header.Get(replyErrorHeaderKey); errMsg != "" {
+		return nil, fmt.Errorf("remote handler error: %s", errMsg)
+	}
+
 	replyMsg, err := p.cfg.Deserializer.Deserialize(natsMsg.Data)
 	if err != nil {
 		return nil, fmt.Errorf("failed to deserialize reply message: %w", err)
