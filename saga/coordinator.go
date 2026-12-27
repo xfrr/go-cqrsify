@@ -18,6 +18,7 @@ var (
 	ErrNilLocker     = errors.New("saga locker is nil")
 	ErrEmptySagaID   = errors.New("saga ID is empty")
 	ErrLockLost      = errors.New("saga lock lease lost")
+	ErrNotRetryable  = errors.New("saga is not eligible for compensation retry")
 )
 
 const defaultUnlockTimeout = 5 * time.Second
@@ -156,6 +157,84 @@ func (c *Coordinator) Start(ctx context.Context, input map[string]any, metadata 
 		c.cfg.Hooks.OnSagaStarted(ctx, inst)
 	}
 	return inst.ID, nil
+}
+
+// StartAndRun initiates a new saga instance and immediately executes it.
+// If Run fails, the created saga ID is still returned alongside the error.
+func (c *Coordinator) StartAndRun(ctx context.Context, input map[string]any, metadata map[string]string) (string, error) {
+	id, err := c.Start(ctx, input, metadata)
+	if err != nil {
+		return "", err
+	}
+	return id, c.Run(ctx, id)
+}
+
+// Get loads the current persisted state of a saga instance.
+func (c *Coordinator) Get(ctx context.Context, sagaID string) (*Instance, error) {
+	if c.store == nil {
+		return nil, ErrNilStore
+	}
+	if sagaID == "" {
+		return nil, ErrEmptySagaID
+	}
+	return c.store.Load(ctx, sagaID)
+}
+
+// RetryCompensation retries failed or incomplete compensations for a saga instance.
+// It is intended for operator / dead-letter recovery when a saga ends in StatusCompensateFailed
+// or was interrupted during compensation. Already-compensated steps are not re-executed.
+func (c *Coordinator) RetryCompensation(ctx context.Context, sagaID string) error {
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	if sagaID == "" {
+		return ErrEmptySagaID
+	}
+
+	lockCtx, cleanup, lease, err := c.acquireLockWithKeepalive(ctx, sagaID)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+
+	inst, err := c.store.Load(lockCtx, sagaID)
+	if err != nil {
+		return err
+	}
+
+	var trigger compensationTrigger
+	switch inst.Status {
+	case StatusCompensateFailed, StatusCompensating, StatusFailed:
+		trigger = compensationTriggerFailure
+	case StatusCancelled:
+		trigger = compensationTriggerCancel
+	default:
+		return fmt.Errorf("%w: current status is %s", ErrNotRetryable, inst.Status)
+	}
+
+	// Re-arm steps that failed or were interrupted mid-compensation so compensateSteps retries only those.
+	hasWork := false
+	for i := c.compensationStartIndex(inst); i >= 0; i-- {
+		if i >= len(inst.Steps) || i >= len(c.def.Steps) {
+			continue
+		}
+		if c.def.Steps[i].Compensate == nil {
+			continue
+		}
+		switch inst.Steps[i].Status {
+		case StatusCompensateFailed, StatusCompensating:
+			inst.Steps[i].Status = StatusCompleted
+			hasWork = true
+		case StatusCompleted:
+			hasWork = true
+		}
+	}
+	if !hasWork {
+		return fmt.Errorf("%w: no compensable steps remaining", ErrNotRetryable)
+	}
+
+	inst.FailureReason = ""
+	return c.compensate(lockCtx, inst, trigger, lease)
 }
 
 // Run executes the saga with the given ID.

@@ -1108,6 +1108,80 @@ func (s *CoordinatorSuite) TestStart_WithNilDefinition_ReturnsError() {
 	s.Require().Error(err)
 }
 
+func (s *CoordinatorSuite) TestStartAndRun_AndGet() {
+	c := s.newCoordinator()
+
+	id, err := c.StartAndRun(s.T().Context(), map[string]any{"k": "v"}, nil)
+	s.Require().NoError(err)
+	s.Require().NotEmpty(id)
+
+	inst, err := c.Get(s.T().Context(), id)
+	s.Require().NoError(err)
+	s.Equal(saga.StatusCompleted, inst.Status)
+}
+
+func (s *CoordinatorSuite) TestRetryCompensation_RetriesOnlyFailedSteps() {
+	step0CompCalls := 0
+	step1CompCalls := 0
+
+	s.def.Steps = []saga.Step{
+		{
+			Name:   "step-0",
+			Action: func(_ context.Context, _ *saga.Execution) error { return nil },
+			Compensate: func(_ context.Context, _ *saga.Execution) error {
+				step0CompCalls++
+				if step0CompCalls == 1 {
+					return errors.New("temporary db outage")
+				}
+				return nil
+			},
+		},
+		{
+			Name:   "step-1",
+			Action: func(_ context.Context, _ *saga.Execution) error { return nil },
+			Compensate: func(_ context.Context, _ *saga.Execution) error {
+				step1CompCalls++
+				return nil
+			},
+		},
+		{
+			Name:   "step-2",
+			Action: func(_ context.Context, _ *saga.Execution) error { return errors.New("boom") },
+		},
+	}
+
+	s.cfg.CompensationRetryFactory = func(_ saga.Step) *retry.Retrier {
+		opts := retry.DefaultOptions()
+		opts.MaxAttempts = 1
+		return retry.New(opts)
+	}
+
+	c := s.newCoordinator()
+	id, err := c.StartAndRun(s.T().Context(), nil, nil)
+	s.Require().Error(err)
+
+	inst, err := c.Get(s.T().Context(), id)
+	s.Require().NoError(err)
+	s.Equal(saga.StatusCompensateFailed, inst.Status)
+	s.Equal(saga.StatusCompensateSuccess, inst.Steps[1].Status)
+	s.Equal(saga.StatusCompensateFailed, inst.Steps[0].Status)
+	s.Equal(1, step1CompCalls)
+	s.Equal(1, step0CompCalls)
+
+	// Operator retries compensation: only step-0 runs, step-1 is NOT re-executed.
+	s.Require().NoError(c.RetryCompensation(s.T().Context(), id))
+
+	inst, err = c.Get(s.T().Context(), id)
+	s.Require().NoError(err)
+	s.Equal(saga.StatusCompensateSuccess, inst.Status)
+	s.Equal(saga.StatusCompensateSuccess, inst.Steps[0].Status)
+	s.Equal(1, step1CompCalls, "already-compensated step must not re-run")
+	s.Equal(2, step0CompCalls)
+
+	// Calling RetryCompensation again on StatusCompensateSuccess returns ErrNotRetryable.
+	s.Require().ErrorIs(c.RetryCompensation(s.T().Context(), id), saga.ErrNotRetryable)
+}
+
 func TestCoordinatorSuite(t *testing.T) {
 	t.Parallel()
 	suite.Run(t, new(CoordinatorSuite))

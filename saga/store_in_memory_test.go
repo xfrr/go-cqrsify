@@ -5,6 +5,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -152,4 +153,48 @@ func TestStoreInMemory_ConcurrentOptimisticLocking(t *testing.T) {
 
 	require.Equal(t, int32(1), succeeded.Load())
 	require.Equal(t, int32(workers-1), conflicts.Load())
+}
+
+func TestStoreInMemory_ListAndFindRecoverable(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	store := saga.NewInMemoryStore()
+	base := time.Date(2026, 2, 1, 10, 0, 0, 0, time.UTC)
+
+	seed := []*saga.Instance{
+		{ID: "s1", Name: "checkout", Status: saga.StatusPending, UpdatedAt: base.Add(3 * time.Minute)},
+		{ID: "s2", Name: "checkout", Status: saga.StatusRunning, UpdatedAt: base.Add(1 * time.Minute)},
+		{ID: "s3", Name: "checkout", Status: saga.StatusRunning, UpdatedAt: base.Add(5 * time.Minute)},
+		{ID: "s4", Name: "checkout", Status: saga.StatusCompleted, UpdatedAt: base},
+		{ID: "s5", Name: "refund", Status: saga.StatusPending, UpdatedAt: base},
+	}
+	for _, inst := range seed {
+		require.NoError(t, store.Create(ctx, inst))
+	}
+
+	// Filter by Name + Statuses + Limit/Offset
+	list, err := store.List(ctx, saga.ListFilter{
+		Name:     "checkout",
+		Statuses: []saga.Status{saga.StatusPending, saga.StatusRunning},
+	})
+	require.NoError(t, err)
+	require.Len(t, list, 3)
+	require.Equal(t, []string{"s2", "s1", "s3"}, []string{list[0].ID, list[1].ID, list[2].ID})
+
+	paged, err := store.List(ctx, saga.ListFilter{
+		Name:   "checkout",
+		Offset: 1,
+		Limit:  2,
+	})
+	require.NoError(t, err)
+	require.Len(t, paged, 2)
+	require.Equal(t, "s2", paged[0].ID)
+
+	// FindRecoverable with staleBefore = base + 2m:
+	// returns s2 (stale RUNNING) and s1 (PENDING, always eligible), excludes s3 (fresh RUNNING) and s4 (COMPLETED).
+	rec, err := store.FindRecoverable(ctx, "checkout", base.Add(2*time.Minute), 10)
+	require.NoError(t, err)
+	require.Len(t, rec, 2)
+	require.Equal(t, []string{"s2", "s1"}, []string{rec[0].ID, rec[1].ID})
 }
