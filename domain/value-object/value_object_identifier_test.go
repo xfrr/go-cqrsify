@@ -1,6 +1,7 @@
 package valueobject_test
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/suite"
@@ -215,6 +216,22 @@ func (suite *IdentifierTestSuite) TestValidate() {
 			suite.Equal(tt.expectedError, validateErr.Error())
 		})
 	}
+
+	suite.Run("custom validation succeeds without panic", func() {
+		id := valueobject.NewIdentifier("custom-ok", valueobject.WithCustomIdentifierValidation(func(_ valueobject.Identifier[any]) error {
+			return nil
+		}))
+		suite.Require().NoError(id.Validate())
+	})
+
+	suite.Run("custom validation returns error", func() {
+		id := valueobject.NewIdentifier("custom-bad", valueobject.WithCustomIdentifierValidation(func(_ valueobject.Identifier[any]) error {
+			return errors.New("custom invalid")
+		}))
+		err := id.Validate()
+		suite.Require().Error(err)
+		suite.Contains(err.Error(), "custom invalid")
+	})
 }
 
 // Additional unit tests using basic testing functions for specific edge cases

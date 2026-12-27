@@ -42,3 +42,12 @@ func (suite *ValidationTestSuite) TestValidationErrorString() {
 
 	suite.Equal(expected, err.Error())
 }
+
+func (suite *ValidationTestSuite) TestMultiValidationErrorUnwrap() {
+	_, err := valueobject.NewAddress("", "", "CA", "90210", "USA")
+	suite.Require().Error(err)
+
+	suite.Require().ErrorIs(err, valueobject.ErrEmptyStreet)
+	suite.Require().ErrorIs(err, valueobject.ErrEmptyCity)
+	suite.Require().NotErrorIs(err, valueobject.ErrEmptyCountry)
+}

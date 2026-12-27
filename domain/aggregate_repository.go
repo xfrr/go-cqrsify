@@ -2,6 +2,15 @@ package domain
 
 import (
 	"context"
+	"errors"
+	"fmt"
+)
+
+var (
+	// ErrNotFound is returned when an aggregate is not found in a repository.
+	ErrNotFound = errors.New("aggregate not found")
+	// ErrConcurrencyConflict is returned when an optimistic concurrency check fails while saving an aggregate.
+	ErrConcurrencyConflict = errors.New("aggregate concurrency conflict")
 )
 
 // Repository is the interface that wraps the basic methods for managing the
@@ -64,7 +73,11 @@ type NotFoundError[ID comparable] struct {
 }
 
 func (e NotFoundError[ID]) Error() string {
-	return "aggregate not found"
+	return fmt.Sprintf("aggregate not found: %v", e.ID)
+}
+
+func (e NotFoundError[ID]) Is(target error) bool {
+	return target == ErrNotFound
 }
 
 func NewNotFoundError[ID comparable](id ID) NotFoundError[ID] {

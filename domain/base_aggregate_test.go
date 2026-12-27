@@ -36,8 +36,26 @@ func TestBase(t *testing.T) {
 		require.Len(t, baseAggregate.AggregateEvents(), 1)
 
 		baseAggregate.CommitEvents()
-		require.Len(t, baseAggregate.AggregateEvents(), 0)
+		require.Empty(t, baseAggregate.AggregateEvents())
 		require.Equal(t, domain.AggregateVersion(1), baseAggregate.AggregateVersion())
+	})
+
+	t.Run("it should return a defensive copy of uncommitted events", func(t *testing.T) {
+		baseAggregate := domain.NewAggregate("test-id", "test-name")
+		evt := domain.NewEvent("test.name", domain.CreateEventAggregateRef(baseAggregate))
+		baseAggregate.RecordEvent(evt)
+
+		events := baseAggregate.AggregateEvents()
+		require.Len(t, events, 1)
+		events[0] = nil
+
+		require.NotNil(t, baseAggregate.AggregateEvents()[0])
+	})
+
+	t.Run("it should return ErrNilEvent when applying a nil event", func(t *testing.T) {
+		baseAggregate := domain.NewAggregate("test-id", "test-name")
+		err := baseAggregate.ApplyEvent(nil)
+		require.ErrorIs(t, err, domain.ErrNilEvent)
 	})
 
 	t.Run("it should apply events", func(t *testing.T) {
@@ -50,7 +68,7 @@ func TestBase(t *testing.T) {
 			return nil
 		})
 
-		_ =baseAggregate.ApplyEvent(evt)
+		require.NoError(t, baseAggregate.ApplyEvent(evt))
 		assert.Equal(t, 1, handlerCalls)
 	})
 

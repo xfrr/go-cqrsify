@@ -27,7 +27,7 @@ func TestVerifyHistoryIntegrity_InvalidHistory_InvalidAggregateID(t *testing.T) 
 	}
 
 	err := domain.VerifyHistoryIntegrity(agg, events)
-	require.Error(t, err)
+	require.ErrorIs(t, err, domain.ErrAggregateIDMismatch)
 }
 
 func TestVerifyHistoryIntegrity_InvalidHistory_InvalidAggregateName(t *testing.T) {
@@ -41,7 +41,7 @@ func TestVerifyHistoryIntegrity_InvalidHistory_InvalidAggregateName(t *testing.T
 	}
 
 	err := domain.VerifyHistoryIntegrity(agg, events)
-	require.Error(t, err)
+	require.ErrorIs(t, err, domain.ErrAggregateNameMismatch)
 }
 
 func TestVerifyHistoryIntegrity_InvalidHistory_UnexpectedVersion(t *testing.T) {

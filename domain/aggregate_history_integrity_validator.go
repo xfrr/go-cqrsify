@@ -7,6 +7,7 @@ import (
 
 type HistoryIntegrityError struct {
 	desc          string
+	cause         error
 	EventIndex    int
 	ExpectedValue any
 	ActualValue   any
@@ -18,6 +19,15 @@ func (e *HistoryIntegrityError) WithDetails(eventIndex int, expected, actual any
 	e.ExpectedValue = expected
 	e.ActualValue = actual
 	e.ErrorType = errorType
+	return e
+}
+
+func (e *HistoryIntegrityError) Unwrap() error {
+	return e.cause
+}
+
+func (e *HistoryIntegrityError) withCause(cause error) *HistoryIntegrityError {
+	e.cause = cause
 	return e
 }
 
@@ -75,14 +85,16 @@ func VerifyHistoryIntegrity[ID comparable](agg EventSourcedAggregate[ID], histor
 		if eventRef.ID() != aggregateID {
 			return NewHistoryIntegrityError(fmt.Sprintf("event at index %d has different aggregate ID: got %v, want %v",
 				i, eventRef.ID(), aggregateID)).
-				WithDetails(i, aggregateID, eventRef.ID(), "ID_MISMATCH")
+				WithDetails(i, aggregateID, eventRef.ID(), "ID_MISMATCH").
+				withCause(ErrAggregateIDMismatch)
 		}
 
 		// Verify aggregate type matches
 		if eventRef.Name() != aggregateName {
 			return NewHistoryIntegrityError(fmt.Sprintf("event at index %d has different aggregate type: got %q, want %q",
 				i, eventRef.Name(), aggregateName)).
-				WithDetails(i, aggregateName, eventRef.Name(), "TYPE_MISMATCH")
+				WithDetails(i, aggregateName, eventRef.Name(), "TYPE_MISMATCH").
+				withCause(ErrAggregateNameMismatch)
 		}
 
 		// Verify version is sequential

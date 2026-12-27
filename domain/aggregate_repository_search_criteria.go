@@ -21,6 +21,9 @@ func (sc *SearchCriteriaOptions) AggregateVersions() []int {
 }
 
 func (sc *SearchCriteriaOptions) IsEmpty() bool {
+	if sc == nil {
+		return true
+	}
 	return len(sc.aggregateIDs) == 0 &&
 		len(sc.aggregateNames) == 0 &&
 		len(sc.aggregateVersions) == 0

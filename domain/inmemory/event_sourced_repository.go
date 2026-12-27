@@ -3,6 +3,8 @@ package inmemory
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/xfrr/go-cqrsify/domain"
@@ -85,10 +87,14 @@ func (repo *EventSourcedAggregateRepository) LoadVersion(_ context.Context, agg 
 		return domain.NewNotFoundError(agg.AggregateID())
 	}
 
-	return domain.RestoreAggregateFromHistory(agg, filterEventsFromVersion(version, dto.events))
+	return domain.RestoreAggregateFromHistory(agg, filterEventsUpToVersion(version, dto.events))
 }
 
 func (repo *EventSourcedAggregateRepository) Save(ctx context.Context, agg domain.EventSourcedAggregate[string]) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	repo.mu.Lock()
 	defer repo.mu.Unlock()
 
@@ -96,6 +102,10 @@ func (repo *EventSourcedAggregateRepository) Save(ctx context.Context, agg domai
 }
 
 func (repo *EventSourcedAggregateRepository) saveEvents(agg domain.EventSourcedAggregate[string]) error {
+	if agg == nil {
+		return domain.ErrNilAggregate
+	}
+
 	dto, ok := repo.dtosIndex[agg.AggregateID()]
 	if !ok {
 		dto = &eventSourcedAggregateDTO{
@@ -106,22 +116,37 @@ func (repo *EventSourcedAggregateRepository) saveEvents(agg domain.EventSourcedA
 		}
 	}
 
+	events := agg.AggregateEvents()
+	if len(events) > 0 || !ok {
+		if int(agg.AggregateVersion()) != dto.version {
+			return fmt.Errorf("%w: expected version %d, got %d", domain.ErrConcurrencyConflict, dto.version, agg.AggregateVersion())
+		}
+	}
+
+	expectedVersion := domain.AggregateVersion(dto.version)
+	for _, evt := range events {
+		expectedVersion++
+		if evt == nil || evt.AggregateRef() == nil || evt.AggregateRef().Version() != expectedVersion {
+			return fmt.Errorf("%w: expected event version %d", domain.ErrConcurrencyConflict, expectedVersion)
+		}
+	}
+
 	// copy the aggregate events
-	events := make([]domain.Event, len(agg.AggregateEvents()))
-	copy(events, agg.AggregateEvents())
-	if c, ok := agg.(domain.EventCommitter); ok {
+	eventsCopy := make([]domain.Event, len(events))
+	copy(eventsCopy, events)
+	if c, isCommitter := agg.(domain.EventCommitter); isCommitter {
 		c.CommitEvents()
 	}
 
 	// update the aggregate version
-	dto.version = int(agg.AggregateVersion())
+	dto.version += len(eventsCopy)
 
 	// append the events to the aggregate
-	dto.events = append(dto.events, events...)
+	dto.events = append(dto.events, eventsCopy...)
 	repo.dtosIndex[agg.AggregateID()] = dto
 
 	// append the events to the repository
-	repo.events = append(repo.events, events...)
+	repo.events = append(repo.events, eventsCopy...)
 
 	return nil
 }
@@ -141,8 +166,11 @@ func (repo *EventSourcedAggregateRepository) Search(_ context.Context, criteria 
 
 	events = filterEventsByAggregateIDs(criteria.AggregateIDs(), events)
 	events = filterEventsByAggregateNames(criteria.AggregateNames(), events)
-	events = filterEventsByAggregateVersions(criteria.AggregateVersions(), events)
-	return getAggregates(events)
+	aggregates, err := getAggregates(events)
+	if err != nil {
+		return nil, err
+	}
+	return filterAggregatesByVersions(criteria.AggregateVersions(), aggregates), nil
 }
 
 func (repo *EventSourcedAggregateRepository) Delete(_ context.Context, agg domain.EventSourcedAggregate[string]) error {
@@ -154,12 +182,10 @@ func (repo *EventSourcedAggregateRepository) Delete(_ context.Context, agg domai
 }
 
 func (repo *EventSourcedAggregateRepository) deleteAggregate(aggID string) {
-	for idx, event := range repo.events {
-		aggregateRef := event.AggregateRef()
-		if aggregateRef.ID() == aggID {
-			repo.events = append(repo.events[:idx], repo.events[idx+1:]...)
-		}
-	}
+	repo.events = slices.DeleteFunc(repo.events, func(event domain.Event) bool {
+		ref := event.AggregateRef()
+		return ref != nil && ref.ID() == aggID
+	})
 
 	delete(repo.dtosIndex, aggID)
 }

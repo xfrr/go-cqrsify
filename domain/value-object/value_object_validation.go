@@ -6,6 +6,10 @@ import (
 	"strings"
 )
 
+const (
+	errMsgCannotBeEmpty = "cannot be empty"
+)
+
 // ValidationError represents validation errors for value objects
 type ValidationError struct {
 	Field   string
@@ -21,8 +25,21 @@ type MultiValidationError struct {
 	Errors []ValidationError
 }
 
-// UnWrap returns the first error if there's only one, nil if none, or itself if multiple
-// for compatibility with errors.Is and errors.As.
+// Unwrap returns all contained validation errors for compatibility with errors.Is and errors.As.
+func (e MultiValidationError) Unwrap() []error {
+	if len(e.Errors) == 0 {
+		return nil
+	}
+	errs := make([]error, len(e.Errors))
+	for i, err := range e.Errors {
+		errs[i] = err
+	}
+	return errs
+}
+
+// UnWrap returns the first error if there's only one, nil if none, or itself if multiple.
+//
+// Deprecated: Use Unwrap instead.
 func (e MultiValidationError) UnWrap() error {
 	if len(e.Errors) == 0 {
 		return nil

@@ -20,11 +20,17 @@ const (
 	OR  LogicalOperator = "OR"
 )
 
-// NewCompositePolicy creates a new composite policy
+// NewCompositePolicy creates a new composite policy. Nil policies are ignored.
 func NewCompositePolicy[T any](name string, operator LogicalOperator, policies ...Policy[T]) *CompositePolicy[T] {
+	filtered := make([]Policy[T], 0, len(policies))
+	for _, p := range policies {
+		if p != nil {
+			filtered = append(filtered, p)
+		}
+	}
 	return &CompositePolicy[T]{
 		name:     name,
-		policies: policies,
+		policies: filtered,
 		operator: operator,
 	}
 }
@@ -53,6 +59,12 @@ func (cp *CompositePolicy[T]) Name() string {
 // evaluateAND returns true only if all policies allow
 func (cp *CompositePolicy[T]) evaluateAND(ctx context.Context, subject T) Result {
 	for _, policy := range cp.policies {
+		if ctx != nil && ctx.Err() != nil {
+			return Deny(ctx.Err().Error(), "CONTEXT_CANCELED")
+		}
+		if policy == nil {
+			continue
+		}
 		result := policy.Evaluate(ctx, subject)
 		if !result.Allowed {
 			return Deny(
@@ -68,6 +80,12 @@ func (cp *CompositePolicy[T]) evaluateAND(ctx context.Context, subject T) Result
 func (cp *CompositePolicy[T]) evaluateOR(ctx context.Context, subject T) Result {
 	var lastResult Result
 	for _, policy := range cp.policies {
+		if ctx != nil && ctx.Err() != nil {
+			return Deny(ctx.Err().Error(), "CONTEXT_CANCELED")
+		}
+		if policy == nil {
+			continue
+		}
 		result := policy.Evaluate(ctx, subject)
 		if result.Allowed {
 			return Allow(fmt.Sprintf("Policy '%s' allowed: %s", policy.Name(), result.Reason))
@@ -77,7 +95,10 @@ func (cp *CompositePolicy[T]) evaluateOR(ctx context.Context, subject T) Result 
 	return Deny("No policies allowed the action", lastResult.Code)
 }
 
-// Add adds a new policy to the composite
+// Add adds a new policy to the composite. Nil policies are ignored.
 func (cp *CompositePolicy[T]) Add(policy Policy[T]) {
+	if policy == nil {
+		return
+	}
 	cp.policies = append(cp.policies, policy)
 }

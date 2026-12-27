@@ -7,6 +7,7 @@ import (
 
 var (
 	ErrEventNameEmpty = errors.New("event name cannot be empty")
+	ErrNilEvent       = errors.New("event cannot be nil")
 )
 
 // Event represents an event on the event-sourcing context.

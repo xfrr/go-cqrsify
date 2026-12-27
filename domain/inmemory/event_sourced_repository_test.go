@@ -2,6 +2,8 @@ package inmemory_test
 
 import (
 	"context"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -23,15 +25,31 @@ func TestInMemory_Delete(t *testing.T) {
 	agg := domain.NewAggregate("1", "test")
 	require.NotNil(t, agg, "expected aggregate to not be nil")
 
-	// add and apply a event to the aggregate
-	evt := domain.NewEvent("cname", domain.CreateEventAggregateRef(agg))
-	domain.NextEvent(agg, evt)
+	// add and apply multiple events to the aggregate
+	evt1 := domain.NewEvent("cname", domain.CreateEventAggregateRef(agg))
+	require.NoError(t, domain.NextEvent(agg, evt1))
+	evt2 := domain.NewEvent("cname", domain.CreateEventAggregateRef(agg))
+	require.NoError(t, domain.NextEvent(agg, evt2))
 
-	// save the aggregate
+	// save another aggregate to ensure its events remain intact
+	other := domain.NewAggregate("2", "other")
+	require.NoError(t, domain.NextEvent(other, domain.NewEvent("cname", domain.CreateEventAggregateRef(other))))
+
+	// save both aggregates
 	require.NoError(t, sut.Save(ctx, agg), "Save() error = %v, want nil")
+	require.NoError(t, sut.Save(ctx, other), "Save() error = %v, want nil")
 
-	// delete the aggregate
+	// delete the first aggregate
 	require.NoError(t, sut.Delete(ctx, agg), "Delete() error = %v, want nil")
+
+	exists, err := sut.Exists(ctx, agg)
+	require.NoError(t, err)
+	require.False(t, exists)
+
+	aggs, err := sut.Search(ctx, domain.SearchCriteria())
+	require.NoError(t, err)
+	require.Len(t, aggs, 1)
+	require.Equal(t, "2", aggs[0].AggregateID())
 }
 
 func TestInMemory_Exists(t *testing.T) {
@@ -180,6 +198,23 @@ func TestInMemory_Search(t *testing.T) {
 		}
 	})
 
+	t.Run("should return aggregates with version greater than 1", func(t *testing.T) {
+		repo := inmemory.NewEventSourcedAggregateRepository()
+		aggV1 := domain.NewAggregate("id-v1", "order")
+		require.NoError(t, domain.NextEvent(aggV1, domain.NewEvent("created", domain.CreateEventAggregateRef(aggV1))))
+		require.NoError(t, repo.Save(ctx, aggV1))
+
+		aggV2 := domain.NewAggregate("id-v2", "order")
+		require.NoError(t, domain.NextEvent(aggV2, domain.NewEvent("created", domain.CreateEventAggregateRef(aggV2))))
+		require.NoError(t, domain.NextEvent(aggV2, domain.NewEvent("updated", domain.CreateEventAggregateRef(aggV2))))
+		require.NoError(t, repo.Save(ctx, aggV2))
+
+		aggs, err := repo.Search(ctx, domain.SearchCriteria().WithSearchAggregateVersions(2))
+		require.NoError(t, err)
+		require.Len(t, aggs, 1)
+		require.Equal(t, "id-v2", aggs[0].AggregateID())
+		require.Equal(t, domain.AggregateVersion(2), aggs[0].AggregateVersion())
+	})
 }
 
 func TestInMemory_Save(t *testing.T) {
@@ -192,6 +227,79 @@ func TestInMemory_Save(t *testing.T) {
 	// save the aggregate
 	err := sut.Save(ctx, agg)
 	require.NoError(t, err, "Save() error = %v, want nil", err)
+
+	t.Run("returns context error when context is canceled", func(t *testing.T) {
+		canceledCtx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		saveErr := sut.Save(canceledCtx, domain.NewAggregate("2", "test"))
+		require.ErrorIs(t, saveErr, context.Canceled)
+	})
+
+	t.Run("returns ErrConcurrencyConflict on stale version write", func(t *testing.T) {
+		repo := inmemory.NewEventSourcedAggregateRepository()
+		initial := domain.NewAggregate("agg-1", "order")
+		require.NoError(t, domain.NextEvent(initial, domain.NewEvent("created", domain.CreateEventAggregateRef(initial))))
+		require.NoError(t, repo.Save(ctx, initial))
+
+		writer1 := domain.NewAggregate("agg-1", "order")
+		writer2 := domain.NewAggregate("agg-1", "order")
+		require.NoError(t, repo.Load(ctx, writer1))
+		require.NoError(t, repo.Load(ctx, writer2))
+
+		require.NoError(t, domain.NextEvent(writer1, domain.NewEvent("updated", domain.CreateEventAggregateRef(writer1))))
+		require.NoError(t, domain.NextEvent(writer2, domain.NewEvent("updated", domain.CreateEventAggregateRef(writer2))))
+
+		require.NoError(t, repo.Save(ctx, writer1))
+		saveErr := repo.Save(ctx, writer2)
+		require.ErrorIs(t, saveErr, domain.ErrConcurrencyConflict)
+	})
+
+	t.Run("allows only one concurrent writer on same version", func(t *testing.T) {
+		repo := inmemory.NewEventSourcedAggregateRepository()
+		initial := domain.NewAggregate("agg-race", "order")
+		require.NoError(t, domain.NextEvent(initial, domain.NewEvent("created", domain.CreateEventAggregateRef(initial))))
+		require.NoError(t, repo.Save(ctx, initial))
+
+		const workers = 10
+		copies := make([]*domain.BaseAggregate[string], workers)
+		for i := range workers {
+			aggCopy := domain.NewAggregate("agg-race", "order")
+			require.NoError(t, repo.Load(ctx, aggCopy))
+			require.NoError(t, domain.NextEvent(aggCopy, domain.NewEvent("updated", domain.CreateEventAggregateRef(aggCopy))))
+			copies[i] = aggCopy
+		}
+
+		var successes atomic.Int32
+		var conflicts atomic.Int32
+		var wg sync.WaitGroup
+
+		for _, aggCopy := range copies {
+			wg.Add(1)
+			go func(a *domain.BaseAggregate[string]) {
+				defer wg.Done()
+				saveErr := repo.Save(ctx, a)
+				if saveErr == nil {
+					successes.Add(1)
+					return
+				}
+				if assert.ErrorIs(t, saveErr, domain.ErrConcurrencyConflict) {
+					conflicts.Add(1)
+				}
+			}(aggCopy)
+		}
+		wg.Wait()
+
+		require.Equal(t, int32(1), successes.Load())
+		require.Equal(t, int32(workers-1), conflicts.Load())
+	})
+
+	t.Run("Load returns ErrNotFound with aggregate ID", func(t *testing.T) {
+		repo := inmemory.NewEventSourcedAggregateRepository()
+		loadErr := repo.Load(ctx, domain.NewAggregate("missing-42", "order"))
+		require.ErrorIs(t, loadErr, domain.ErrNotFound)
+		require.Contains(t, loadErr.Error(), "missing-42")
+	})
 }
 
 func newEventSourcedAggregateRepositoryWithAggregates(t *testing.T, aggregates ...domain.EventSourcedAggregate[string]) *inmemory.EventSourcedAggregateRepository {

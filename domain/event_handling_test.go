@@ -36,8 +36,26 @@ func TestNextEvent(t *testing.T) {
 			nil,
 			evt,
 		)
-		require.Error(t, err)
-		require.True(t, errors.Is(err, domain.ErrNilAggregate))
+		require.ErrorIs(t, err, domain.ErrNilAggregate)
+	})
+
+	t.Run("should return error if event is nil", func(t *testing.T) {
+		err := domain.NextEvent(agg, nil)
+		require.ErrorIs(t, err, domain.ErrNilEvent)
+		require.Empty(t, agg.AggregateEvents())
+	})
+
+	t.Run("should return handler error and not record event when ApplyEvent fails", func(t *testing.T) {
+		handlerErr := errors.New("handler failed")
+		failingAgg := domain.NewAggregate(aggID, aggName)
+		failingAgg.HandleEvent(eventName, func(_ domain.Event) error {
+			return handlerErr
+		})
+
+		evt := domain.NewEvent(eventName, domain.CreateEventAggregateRef(failingAgg))
+		err := domain.NextEvent(failingAgg, evt)
+		require.ErrorIs(t, err, handlerErr)
+		require.Empty(t, failingAgg.AggregateEvents())
 	})
 
 	t.Run("should create and record a new event successfully", func(t *testing.T) {

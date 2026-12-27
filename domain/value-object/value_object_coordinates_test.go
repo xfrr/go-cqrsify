@@ -1,6 +1,7 @@
 package valueobject_test
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/suite"
@@ -104,4 +105,16 @@ func (suite *CoordinatesTestSuite) TestIsInvalidLongitudeError() {
 
 	otherErr := valueobject.ErrInvalidLatitude
 	suite.Require().False(valueobject.IsInvalidLongitudeError(otherErr))
+}
+
+func (suite *CoordinatesTestSuite) TestNaNAndInfRejected() {
+	_, err := valueobject.NewCoordinates(math.NaN(), 0)
+	suite.Require().ErrorIs(err, valueobject.ErrInvalidLatitude)
+
+	_, err = valueobject.NewCoordinates(0, math.NaN())
+	suite.Require().ErrorIs(err, valueobject.ErrInvalidLongitude)
+
+	_, err = valueobject.NewCoordinates(math.Inf(1), math.Inf(-1))
+	suite.Require().ErrorIs(err, valueobject.ErrInvalidLatitude)
+	suite.Require().ErrorIs(err, valueobject.ErrInvalidLongitude)
 }

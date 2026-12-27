@@ -20,6 +20,12 @@ func NewConditionalPolicy[T any](name string, condition func(ctx context.Context
 
 // Evaluate evaluates the wrapped policy only if condition is met
 func (cp *ConditionalPolicy[T]) Evaluate(ctx context.Context, subject T) Result {
+	if ctx != nil && ctx.Err() != nil {
+		return Deny(ctx.Err().Error(), "CONTEXT_CANCELED")
+	}
+	if cp.condition == nil || cp.policy == nil {
+		return Deny("Invalid conditional policy configuration", "INVALID_POLICY")
+	}
 	if !cp.condition(ctx, subject) {
 		return Allow("Condition not met, policy skipped")
 	}

@@ -27,8 +27,13 @@ func NextEvent[T comparable](
 	if agg == nil {
 		return ErrNilAggregate
 	}
+	if event == nil {
+		return ErrNilEvent
+	}
 
-	agg.ApplyEvent(event)
+	if err := agg.ApplyEvent(event); err != nil {
+		return err
+	}
 	if r, ok := agg.(EventRecorder); ok {
 		r.RecordEvent(event)
 	}

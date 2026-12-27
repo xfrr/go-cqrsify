@@ -37,6 +37,14 @@ func (suite *DateRangeTestSuite) TestInvalidDateRange() {
 
 	suite.Require().Error(err)
 	suite.Contains(err.Error(), "start date must be before")
+
+	_, err = valueobject.NewDateRange(time.Time{}, suite.endDate)
+	suite.Require().Error(err)
+	suite.Contains(err.Error(), "startDate")
+
+	_, err = valueobject.NewDateRange(suite.startDate, time.Time{})
+	suite.Require().Error(err)
+	suite.Contains(err.Error(), "endDate")
 }
 
 func (suite *DateRangeTestSuite) TestContainsDate() {
@@ -66,6 +74,19 @@ func (suite *DateRangeTestSuite) TestOverlaps() {
 
 	suite.True(range1.Overlaps(range2))
 	suite.False(range1.Overlaps(range3))
+
+	// Boundary touching on the same day should overlap (inclusive ranges)
+	boundaryRange, err := valueobject.NewDateRange(
+		time.Date(2023, 6, 30, 0, 0, 0, 0, time.UTC),
+		time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC),
+	)
+	suite.Require().NoError(err)
+	suite.True(range1.Overlaps(boundaryRange))
+
+	// Identical single-day ranges should overlap
+	singleDay, err := valueobject.NewDateRange(suite.startDate, suite.startDate)
+	suite.Require().NoError(err)
+	suite.True(singleDay.Overlaps(singleDay))
 }
 
 func (suite *DateRangeTestSuite) TestDateRangeEquality() {

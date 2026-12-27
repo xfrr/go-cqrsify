@@ -35,8 +35,18 @@ func (repo *BaseAggregateRepository) Save(_ context.Context, agg domain.Aggregat
 	repo.mu.Lock()
 	defer repo.mu.Unlock()
 
-	repo.aggregates = append(repo.aggregates, agg)
-	repo.aggregatesIndex[agg.AggregateID()] = agg
+	id := agg.AggregateID()
+	if _, exists := repo.aggregatesIndex[id]; exists {
+		for i, existing := range repo.aggregates {
+			if existing.AggregateID() == id {
+				repo.aggregates[i] = agg
+				break
+			}
+		}
+	} else {
+		repo.aggregates = append(repo.aggregates, agg)
+	}
+	repo.aggregatesIndex[id] = agg
 	return nil
 }
 

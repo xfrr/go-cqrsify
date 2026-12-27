@@ -3,6 +3,7 @@ package valueobject
 import (
 	"errors"
 	"fmt"
+	"math"
 )
 
 var _ ValueObject = (*Coordinates)(nil)
@@ -12,7 +13,7 @@ var (
 	ErrInvalidLongitude = ValidationError{Field: "longitude", Message: "must be between -180 and 180"}
 )
 
-// Address value object
+// Coordinates value object
 type Coordinates struct {
 	BaseValueObject
 
@@ -52,10 +53,10 @@ func (c Coordinates) IsZero() bool {
 func (c Coordinates) Validate() error {
 	var errs []ValidationError
 
-	if c.latitude < -90 || c.latitude > 90 {
+	if math.IsNaN(c.latitude) || math.IsInf(c.latitude, 0) || c.latitude < -90 || c.latitude > 90 {
 		errs = append(errs, ErrInvalidLatitude)
 	}
-	if c.longitude < -180 || c.longitude > 180 {
+	if math.IsNaN(c.longitude) || math.IsInf(c.longitude, 0) || c.longitude < -180 || c.longitude > 180 {
 		errs = append(errs, ErrInvalidLongitude)
 	}
 

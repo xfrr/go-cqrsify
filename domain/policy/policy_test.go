@@ -2,6 +2,7 @@ package domainpolicy_test
 
 import (
 	"context"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -170,7 +171,7 @@ func TestPolicyEngine(t *testing.T) {
 		user := User{}
 		result, err := engine.Evaluate(context.Background(), "non-existent", user)
 
-		assert.Error(t, err)
+		require.ErrorIs(t, err, policy.ErrPolicyNotFound)
 		assert.Contains(t, err.Error(), "policy 'non-existent' not found")
 		assert.Equal(t, policy.Result{}, result)
 	})
@@ -204,9 +205,44 @@ func TestPolicyEngine(t *testing.T) {
 	t.Run("GetPolicyNames returns all registered policy names", func(t *testing.T) {
 		names := engine.GetPolicyNames()
 
-		assert.Len(t, names, 2)
-		assert.Contains(t, names, "age-policy")
-		assert.Contains(t, names, "active-user-policy")
+		assert.Equal(t, []string{"age-policy", "active-user-policy"}, names)
+	})
+
+	t.Run("Register ignores nil policy", func(t *testing.T) {
+		e := policy.NewPolicyEngine[User]()
+		e.Register(nil)
+		require.Empty(t, e.GetPolicyNames())
+	})
+
+	t.Run("EvaluateAll is deterministic in registration order", func(t *testing.T) {
+		e := policy.NewPolicyEngine[User]()
+		e.Register(newAgePolicy(18))
+		e.Register(newActiveUserPolicy())
+
+		failingUser := User{Age: 10, IsActive: false}
+		for range 20 {
+			res := e.EvaluateAll(context.Background(), failingUser)
+			require.False(t, res.Allowed)
+			require.Equal(t, "INSUFFICIENT_AGE", res.Code)
+		}
+	})
+
+	t.Run("Concurrent Register and Evaluate are race-free", func(_ *testing.T) {
+		e := policy.NewPolicyEngine[User]()
+		e.Register(newAgePolicy(18))
+
+		var wg sync.WaitGroup
+		for range 10 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				e.Register(newActiveUserPolicy())
+				_ = e.EvaluateAll(context.Background(), User{Age: 25, IsActive: true})
+				_, _ = e.Evaluate(context.Background(), "age-policy", User{Age: 25})
+				_ = e.GetPolicyNames()
+			}()
+		}
+		wg.Wait()
 	})
 }
 
@@ -246,6 +282,34 @@ func TestConditionalPolicy(t *testing.T) {
 		conditional := policy.NewConditionalPolicy("test-conditional", condition, basePolicy)
 
 		assert.Equal(t, "test-conditional", conditional.Name())
+	})
+
+	t.Run("Guards nil condition and nil policy", func(t *testing.T) {
+		conditional := policy.NewConditionalPolicy[User]("broken", nil, nil)
+		res := conditional.Evaluate(context.Background(), User{})
+		require.False(t, res.Allowed)
+		require.Equal(t, "INVALID_POLICY", res.Code)
+	})
+
+	t.Run("Respects canceled context in composite and conditional policies", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		compositeAND := policy.NewCompositePolicy("and", policy.AND, basePolicy, nil)
+		compositeAND.Add(nil)
+		resAND := compositeAND.Evaluate(ctx, User{Age: 25})
+		require.False(t, resAND.Allowed)
+		require.Equal(t, "CONTEXT_CANCELED", resAND.Code)
+
+		compositeOR := policy.NewCompositePolicy("or", policy.OR, basePolicy)
+		resOR := compositeOR.Evaluate(ctx, User{Age: 25})
+		require.False(t, resOR.Allowed)
+		require.Equal(t, "CONTEXT_CANCELED", resOR.Code)
+
+		conditional := policy.NewConditionalPolicy("cond", func(_ context.Context, _ User) bool { return true }, basePolicy)
+		resCond := conditional.Evaluate(ctx, User{Age: 25})
+		require.False(t, resCond.Allowed)
+		require.Equal(t, "CONTEXT_CANCELED", resCond.Code)
 	})
 }
 

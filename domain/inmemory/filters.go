@@ -6,7 +6,7 @@ import (
 	"github.com/xfrr/go-cqrsify/domain"
 )
 
-func filterEventsFromVersion(version domain.AggregateVersion, events []domain.Event) []domain.Event {
+func filterEventsUpToVersion(version domain.AggregateVersion, events []domain.Event) []domain.Event {
 	filtered := make([]domain.Event, 0)
 	for _, ch := range events {
 		aggregateRef := ch.AggregateRef()
@@ -52,16 +52,15 @@ func filterEventsByAggregateNames(aggNames []string, events []domain.Event) []do
 	return filtered
 }
 
-func filterEventsByAggregateVersions(aggVersions []int, events []domain.Event) []domain.Event {
+func filterAggregatesByVersions(aggVersions []int, aggregates []domain.EventSourcedAggregate[string]) []domain.EventSourcedAggregate[string] {
 	if len(aggVersions) == 0 {
-		return events
+		return aggregates
 	}
 
-	filtered := make([]domain.Event, 0)
-	for _, ev := range events {
-		aggregateRef := ev.AggregateRef()
-		if slices.Contains(aggVersions, int(aggregateRef.Version())) {
-			filtered = append(filtered, ev)
+	filtered := make([]domain.EventSourcedAggregate[string], 0, len(aggregates))
+	for _, agg := range aggregates {
+		if slices.Contains(aggVersions, int(agg.AggregateVersion())) {
+			filtered = append(filtered, agg)
 		}
 	}
 

@@ -1,8 +1,10 @@
 package domain
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"slices"
 )
 
 var _ EventSourcedRepository[EventSourcedAggregate[any], any] = (*EventSourceRepository[any])(nil)
@@ -111,24 +113,31 @@ func (e *EventSourceRepository[ID]) Search(
 
 	aggEvents := make(map[ID][]Event)
 	for _, event := range events {
-		id, ok := event.AggregateRef().ID().(ID)
+		if event == nil {
+			return nil, ErrNilEvent
+		}
+		ref := event.AggregateRef()
+		if ref == nil {
+			return nil, fmt.Errorf("event %q has nil aggregate reference", event.Name())
+		}
+		id, ok := ref.ID().(ID)
 		if !ok {
-			return nil, fmt.Errorf("invalid aggregate ID type: %T", event.AggregateRef().ID())
+			return nil, fmt.Errorf("invalid aggregate ID type: %T", ref.ID())
 		}
 		aggEvents[id] = append(aggEvents[id], event)
 	}
 
 	result := make([]EventSourcedAggregate[ID], 0, len(aggEvents))
-	for id, events := range aggEvents {
-		firstEvent := events[0]
-		agg := NewAggregate(id, firstEvent.AggregateRef().Name())
-		if err != nil {
-			return nil, fmt.Errorf("could not create aggregate: %w", err)
-		}
+	for id, evts := range aggEvents {
+		slices.SortFunc(evts, func(a, b Event) int {
+			return cmp.Compare(a.AggregateRef().Version(), b.AggregateRef().Version())
+		})
 
-		err = RestoreAggregateFromHistory(agg, events)
-		if err != nil {
-			return nil, fmt.Errorf("could not restore aggregate from history: %w", err)
+		firstEvent := evts[0]
+		agg := NewAggregate(id, firstEvent.AggregateRef().Name())
+
+		if restoreErr := RestoreAggregateFromHistory(agg, evts); restoreErr != nil {
+			return nil, fmt.Errorf("could not restore aggregate from history: %w", restoreErr)
 		}
 
 		result = append(result, agg)

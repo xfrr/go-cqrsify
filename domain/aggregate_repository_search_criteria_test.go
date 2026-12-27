@@ -21,3 +21,9 @@ func Test_SearchCriteria_AggregateVersions(t *testing.T) {
 	sut := domain.SearchCriteria().WithSearchAggregateVersions(1, 2, 3)
 	require.ElementsMatch(t, sut.AggregateVersions(), []int{1, 2, 3})
 }
+
+func Test_SearchCriteria_NilSafe(t *testing.T) {
+	var sut *domain.SearchCriteriaOptions
+	require.True(t, sut.IsEmpty())
+	require.True(t, sut.Matches(domain.NewAggregate("id-1", "test")))
+}

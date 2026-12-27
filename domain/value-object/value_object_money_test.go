@@ -1,6 +1,7 @@
 package valueobject_test
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/suite"
@@ -66,7 +67,7 @@ func (suite *MoneyTestSuite) TestAddDifferentCurrencies() {
 	money2, _ := valueobject.NewMoney(5.0, "EUR")
 
 	_, err := money1.Add(money2)
-	suite.Require().Error(err)
+	suite.Require().ErrorIs(err, valueobject.ErrCurrencyMismatch)
 	suite.Contains(err.Error(), "different currencies")
 }
 
@@ -85,6 +86,24 @@ func (suite *MoneyTestSuite) TestSubtractResultingInNegative() {
 	money2, _ := valueobject.NewMoney(10.0, "USD")
 
 	_, err := money1.Subtract(money2)
+	suite.Require().ErrorIs(err, valueobject.ErrNegativeAmount)
+}
+
+func (suite *MoneyTestSuite) TestSubtractDifferentCurrencies() {
+	money1, _ := valueobject.NewMoney(10.0, "USD")
+	money2, _ := valueobject.NewMoney(5.0, "EUR")
+
+	_, err := money1.Subtract(money2)
+	suite.Require().ErrorIs(err, valueobject.ErrCurrencyMismatch)
+}
+
+func (suite *MoneyTestSuite) TestNewMoneyFromCents() {
+	money, err := valueobject.NewMoneyFromCents(1999, "eur")
+	suite.Require().NoError(err)
+	suite.Equal(int64(1999), money.AmountInCents())
+	suite.Equal("EUR", money.Currency())
+
+	_, err = valueobject.NewMoneyFromCents(-1, "EUR")
 	suite.Require().Error(err)
 }
 
@@ -104,4 +123,16 @@ func (suite *MoneyTestSuite) TestMoneyString() {
 	money, _ := valueobject.NewMoney(19.99, "USD")
 
 	suite.Equal("19.99 USD", money.String())
+}
+
+func (suite *MoneyTestSuite) TestNonFiniteAmountRejected() {
+	_, err := valueobject.NewMoney(math.NaN(), "USD")
+	suite.Require().Error(err)
+	suite.Contains(err.Error(), "finite")
+
+	_, err = valueobject.NewMoney(math.Inf(1), "USD")
+	suite.Require().Error(err)
+
+	_, err = valueobject.NewMoney(math.Inf(-1), "USD")
+	suite.Require().Error(err)
 }
