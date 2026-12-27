@@ -11,6 +11,8 @@ import (
 const (
 	// defaultQueueSize is the default size of the async delivery queue.
 	defaultQueueSize = 100
+	// wildcardSubject is used internally when no specific subjects are configured.
+	wildcardSubject = "*"
 )
 
 var _ MessageBus = (*InMemoryMessageBus)(nil)
@@ -103,18 +105,23 @@ func (b *InMemoryMessageBus) Publish(ctx context.Context, msgs ...Message) error
 	}
 	b.pubWg.Add(1)
 	snap := make(map[string][]MessageHandler[Message], len(msgs))
+	wildcardEntries := b.handlers[wildcardSubject]
 	for _, msg := range msgs {
 		mt := msg.MessageType()
 		if _, already := snap[mt]; already {
 			continue
 		}
 		entries := b.handlers[mt]
-		if len(entries) == 0 {
+		total := len(entries) + len(wildcardEntries)
+		if total == 0 {
 			continue
 		}
-		cp := make([]MessageHandler[Message], len(entries))
+		cp := make([]MessageHandler[Message], 0, total)
 		for i := range entries {
-			cp[i] = entries[i].h
+			cp = append(cp, entries[i].h)
+		}
+		for i := range wildcardEntries {
+			cp = append(cp, wildcardEntries[i].h)
 		}
 		snap[mt] = cp
 	}
@@ -153,6 +160,9 @@ func (b *InMemoryMessageBus) PublishRequest(ctx context.Context, msg Message) (M
 	}
 	entries := b.handlers[msg.MessageType()]
 	if len(entries) == 0 {
+		entries = b.handlers[wildcardSubject]
+	}
+	if len(entries) == 0 {
 		b.mu.RUnlock()
 		return nil, NoHandlersForMessageError{MessageType: msg.MessageType()}
 	}
@@ -165,7 +175,7 @@ func (b *InMemoryMessageBus) PublishRequest(ctx context.Context, msg Message) (M
 
 	wrapper, ok := h.(*inMemoryMessageBusHandlerWithReplyWrapper)
 	if !ok {
-		return nil, &InvalidMessageTypeError{
+		return nil, InvalidMessageTypeError{
 			Expected: "inMemoryMessageBusHandlerWithReplyWrapper",
 			Actual:   fmt.Sprintf("%T", h),
 		}
@@ -211,19 +221,27 @@ func (b *InMemoryMessageBus) enqueue(ctx context.Context, h MessageHandler[Messa
 	}
 }
 
+func (b *InMemoryMessageBus) subjectsOrWildcard() []string {
+	if len(b.opts.Subjects) == 0 {
+		return []string{wildcardSubject}
+	}
+	return b.opts.Subjects
+}
+
 func (b *InMemoryMessageBus) Subscribe(_ context.Context, h MessageHandler[Message]) (UnsubscribeFunc, error) {
 	if h == nil {
 		return nil, errors.New("handler cannot be nil")
 	}
 
-	refs := make([]subRef, 0, len(b.opts.Subjects))
+	subjects := b.subjectsOrWildcard()
+	refs := make([]subRef, 0, len(subjects))
 
 	b.mu.Lock()
 	if b.closed {
 		b.mu.Unlock()
 		return nil, errors.New("cannot subscribe on closed bus")
 	}
-	for _, subject := range b.opts.Subjects {
+	for _, subject := range subjects {
 		id := b.addHandlerLocked(subject, h)
 		refs = append(refs, subRef{subject: subject, id: id})
 	}
@@ -240,7 +258,8 @@ func (b *InMemoryMessageBus) SubscribeWithReply(_ context.Context, h MessageHand
 	}
 
 	wrapped := wrapMessageHandlerWithReply(h)
-	refs := make([]subRef, 0, len(b.opts.Subjects))
+	subjects := b.subjectsOrWildcard()
+	refs := make([]subRef, 0, len(subjects))
 
 	b.mu.Lock()
 	if b.closed {
@@ -248,13 +267,13 @@ func (b *InMemoryMessageBus) SubscribeWithReply(_ context.Context, h MessageHand
 		return nil, errors.New("cannot subscribe on closed bus")
 	}
 	// Pre-check all subjects before mutating b.handlers so registration is atomic.
-	for _, subject := range b.opts.Subjects {
+	for _, subject := range subjects {
 		if hs := b.handlers[subject]; len(hs) > 0 {
 			b.mu.Unlock()
 			return nil, errors.New("reply handler already exists for message type: " + subject)
 		}
 	}
-	for _, subject := range b.opts.Subjects {
+	for _, subject := range subjects {
 		id := b.addHandlerLocked(subject, wrapped)
 		refs = append(refs, subRef{subject: subject, id: id})
 	}
@@ -372,7 +391,7 @@ func wrapMessageHandlerWithReply(h MessageHandlerWithReply[Message, MessageReply
 func (w *inMemoryMessageBusHandlerWithReplyWrapper) Handle(ctx context.Context, msg Message) error {
 	env, ok := msg.(replyEnvelope)
 	if !ok {
-		return &InvalidMessageTypeError{
+		return InvalidMessageTypeError{
 			Expected: "replyEnvelope",
 			Actual:   fmt.Sprintf("%T", msg),
 		}

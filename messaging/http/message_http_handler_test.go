@@ -194,3 +194,35 @@ func TestServeHTTP_MissingType_Returns400(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, rr.Code)
 	assert.Zero(t, pub.PublishCalls(), "publisher must not be called")
 }
+
+func TestServeHTTP_ManyDocumentDecoder_Success(t *testing.T) {
+	pub := &messagingmock.MessagePublisher{
+		PublishFunc: func(_ context.Context, _ ...messaging.Message) error {
+			return nil
+		},
+	}
+	h := messaginghttp.NewMessageHandler(pub)
+
+	err := messaginghttp.RegisterJSONManyDocumentMessageDecoder(h, "batch.item",
+		func(doc apix.ManyDocument[struct{}]) (messaging.Message, error) {
+			require.Len(t, doc.Data, 2)
+			return &mockMessage{BaseMessage: messaging.NewMessage("batch.item")}, nil
+		})
+	require.NoError(t, err)
+
+	rr := httptest.NewRecorder()
+	req := newJSONAPIRequest(t, []byte(`{"data":[{"type":"batch.item","attributes":{}},{"type":"batch.item","attributes":{}}]}`))
+
+	h.ServeHTTP(rr, req)
+
+	assert.Equal(t, http.StatusAccepted, rr.Code)
+	require.Len(t, pub.PublishCalls(), 1)
+}
+
+func TestMessageEncoderRegistry_DuplicateReturnsError(t *testing.T) {
+	reg := messaginghttp.NewMessageEncoderRegistry()
+	require.NoError(t, reg.Register("dup", messaginghttp.MessageEncoder{}))
+
+	err := reg.Register("dup", messaginghttp.MessageEncoder{})
+	require.ErrorIs(t, err, messaginghttp.ErrMessageEncoderAlreadyExists)
+}

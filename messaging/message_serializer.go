@@ -1,8 +1,11 @@
 package messaging
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"sync"
 	"time"
 )
 
@@ -76,8 +79,9 @@ func (s defaultJSONDeserializer) Deserialize(msgData []byte) (Message, error) {
 	return baseMsg, nil
 }
 
-// JSONSerializer is a JSON-based serializer.
+// JSONSerializer is a thread-safe JSON-based serializer.
 type JSONSerializer struct {
+	mu       sync.RWMutex
 	encoders map[string]func(msg Message) ([]byte, error)
 }
 
@@ -90,12 +94,23 @@ func NewJSONSerializer() *JSONSerializer {
 
 // RegisterEncoder registers a serializer function for the given message type.
 func (s *JSONSerializer) RegisterEncoder(msgType string, encoder func(msg Message) ([]byte, error)) {
+	s.mu.Lock()
+	if s.encoders == nil {
+		s.encoders = make(map[string]func(msg Message) ([]byte, error))
+	}
 	s.encoders[msgType] = encoder
+	s.mu.Unlock()
 }
 
 // Serialize implements MessageSerializer.
 func (s *JSONSerializer) Serialize(msg Message) ([]byte, error) {
+	if msg == nil {
+		return nil, errors.New("message cannot be nil")
+	}
+
+	s.mu.RLock()
 	encoder, ok := s.encoders[msg.MessageType()]
+	s.mu.RUnlock()
 	if !ok {
 		return nil, fmt.Errorf("no encoder registered for message type %s", msg.MessageType())
 	}
@@ -104,33 +119,59 @@ func (s *JSONSerializer) Serialize(msg Message) ([]byte, error) {
 
 // JSONDeserializer holds JSON decoders for different message types.
 type JSONDeserializer struct {
-	decoders map[string]func([]byte) (Message, error)
+	mu               sync.RWMutex
+	decoders         map[string]func([]byte) (Message, error)
+	envelopeDecoders map[string]func(JSONMessage[json.RawMessage]) (Message, error)
 }
 
 // NewJSONDeserializer creates a new JSONDeserializer with the given deserializers.
 func NewJSONDeserializer() *JSONDeserializer {
 	return &JSONDeserializer{
-		decoders: make(map[string]func([]byte) (Message, error)),
+		decoders:         make(map[string]func([]byte) (Message, error)),
+		envelopeDecoders: make(map[string]func(JSONMessage[json.RawMessage]) (Message, error)),
 	}
 }
 
 // RegisterDecoder registers a deserializer function for the given message type.
 func (d *JSONDeserializer) RegisterDecoder(msgType string, decoder func([]byte) (Message, error)) {
+	d.mu.Lock()
+	if d.decoders == nil {
+		d.decoders = make(map[string]func([]byte) (Message, error))
+	}
 	d.decoders[msgType] = decoder
+	delete(d.envelopeDecoders, msgType)
+	d.mu.Unlock()
+}
+
+func (d *JSONDeserializer) registerEnvelopeDecoder(msgType string, decoder func(JSONMessage[json.RawMessage]) (Message, error)) {
+	d.mu.Lock()
+	if d.envelopeDecoders == nil {
+		d.envelopeDecoders = make(map[string]func(JSONMessage[json.RawMessage]) (Message, error))
+	}
+	d.envelopeDecoders[msgType] = decoder
+	delete(d.decoders, msgType)
+	d.mu.Unlock()
 }
 
 // Deserialize implements MessageDeserializer.
 func (d *JSONDeserializer) Deserialize(msgData []byte) (Message, error) {
-	jsonMessage := JSONMessage[json.RawMessage]{}
+	var jsonMessage JSONMessage[json.RawMessage]
 	if err := json.Unmarshal(msgData, &jsonMessage); err != nil {
 		return nil, err
 	}
 
-	decoder, ok := d.decoders[jsonMessage.Type]
-	if !ok {
-		return nil, fmt.Errorf("no decoder registered for message type %s", jsonMessage.Type)
+	d.mu.RLock()
+	envDecoder, hasEnv := d.envelopeDecoders[jsonMessage.Type]
+	rawDecoder, hasRaw := d.decoders[jsonMessage.Type]
+	d.mu.RUnlock()
+
+	if hasEnv {
+		return envDecoder(jsonMessage)
 	}
-	return decoder(msgData)
+	if hasRaw {
+		return rawDecoder(msgData)
+	}
+	return nil, fmt.Errorf("no decoder registered for message type %s", jsonMessage.Type)
 }
 
 // RegisterJSONMessageSerializer is a helper function to register a payload serializer for a specific message type.
@@ -152,15 +193,13 @@ func RegisterJSONMessageSerializer[T Message, P any](s *JSONSerializer, msgType 
 
 // RegisterJSONMessageDeserializer is a helper function to register a payload deserializer for a specific message type.
 func RegisterJSONMessageDeserializer[T Message, P any](d *JSONDeserializer, msgType string, decoder JSONMessageDecoder[T, P]) {
-	d.RegisterDecoder(msgType, func(msgData []byte) (Message, error) {
-		var jsonMessage JSONMessage[json.RawMessage]
-		if err := json.Unmarshal(msgData, &jsonMessage); err != nil {
-			return nil, err
-		}
-
+	d.registerEnvelopeDecoder(msgType, func(jsonMessage JSONMessage[json.RawMessage]) (Message, error) {
 		var payload P
-		if err := json.Unmarshal(jsonMessage.Payload, &payload); err != nil {
-			return nil, err
+		trimmed := bytes.TrimSpace(jsonMessage.Payload)
+		if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+			if err := json.Unmarshal(trimmed, &payload); err != nil {
+				return nil, err
+			}
 		}
 
 		typedMessage := JSONMessage[P]{
@@ -178,13 +217,8 @@ func RegisterJSONMessageDeserializer[T Message, P any](d *JSONDeserializer, msgT
 }
 
 func NewJSONMessage[P any](msg Message, payload P) JSONMessage[P] {
-	var id string
-	if bmsg, ok := msg.(BaseMessage); ok {
-		id = bmsg.id
-	}
-
 	return JSONMessage[P]{
-		ID:        id,
+		ID:        msg.MessageID(),
 		Type:      msg.MessageType(),
 		Source:    msg.MessageSource(),
 		SchemaURI: msg.MessageSchemaURI(),

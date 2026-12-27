@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/xfrr/go-cqrsify/messaging"
 	"github.com/xfrr/go-cqrsify/pkg/apix"
@@ -27,6 +28,7 @@ type MessageEncoder struct {
 }
 
 type MessageEncoderRegistry struct {
+	mu              sync.RWMutex
 	messageEncoders map[string]MessageEncoder
 }
 
@@ -37,17 +39,23 @@ func NewMessageEncoderRegistry() *MessageEncoderRegistry {
 }
 
 func (r *MessageEncoderRegistry) Register(msgType string, encodeFunc MessageEncoder) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
 	if r.messageEncoders == nil {
 		r.messageEncoders = make(map[string]MessageEncoder)
 	}
-	if _, exists := r.messageEncoders[msgType]; !exists {
-		r.messageEncoders[msgType] = MessageEncoder{}
+	if _, exists := r.messageEncoders[msgType]; exists {
+		return fmt.Errorf("%w: type=%s", ErrMessageEncoderAlreadyExists, msgType)
 	}
 	r.messageEncoders[msgType] = encodeFunc
 	return nil
 }
 
 func (r *MessageEncoderRegistry) Get(msgType string) (*MessageEncoder, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
 	if r.messageEncoders == nil {
 		return nil, ErrMessageEncoderNotFound
 	}

@@ -30,7 +30,7 @@ func (b *InMemoryEventBus) Subscribe(ctx context.Context, h MessageHandler[Event
 	return b.bus.Subscribe(ctx, MessageHandlerFn[Message](func(ctx context.Context, msg Message) error {
 		evt, ok := msg.(Event)
 		if !ok {
-			return InvalidMessageTypeError{Expected: fmt.Sprintf("%T", evt), Actual: fmt.Sprintf("%T", msg)}
+			return InvalidMessageTypeError{Expected: "messaging.Event", Actual: fmt.Sprintf("%T", msg)}
 		}
 
 		return h.Handle(ctx, evt)

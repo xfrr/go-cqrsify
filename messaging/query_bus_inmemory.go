@@ -27,7 +27,7 @@ func (b *InMemoryQueryBus) Subscribe(ctx context.Context, h MessageHandlerWithRe
 		q, ok := msg.(Query)
 		if !ok {
 			return nil, InvalidMessageTypeError{
-				Expected: fmt.Sprintf("%T", q),
+				Expected: "messaging.Query",
 				Actual:   fmt.Sprintf("%T", msg),
 			}
 		}

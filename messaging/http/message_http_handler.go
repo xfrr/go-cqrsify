@@ -3,6 +3,7 @@ package messaginghttp
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -145,22 +146,10 @@ func (handler *MessageHandler) decodeJSONAPIMessage(r *http.Request, encoding HT
 	// Restore body for downstream decoder
 	r.Body = io.NopCloser(bytes.NewReader(body))
 
-	// Minimal struct to peek data.type
-	type peekDoc struct {
-		Data struct {
-			Type string `json:"type"`
-		} `json:"data"`
-	}
-
-	peek, unmarshallErr := apix.UnmarshalSingleDocument[peekDoc](body)
-	if unmarshallErr != nil {
-		problem := apix.NewBadRequestProblem(fmt.Sprintf("failed to unmarshal JSON:API document: %s", unmarshallErr))
-		return nil, &problem
-	}
-
-	msgType := peek.Data.Type
-	if msgType == "" {
-		problem := apix.NewBadRequestProblem("missing type in JSON:API document data")
+	// Peek data.type supporting both JSON:API SingleDocument (object) and ManyDocument (array).
+	msgType, peekErr := peekJSONAPIDocumentType(body)
+	if peekErr != nil {
+		problem := apix.NewBadRequestProblem(peekErr.Error())
 		return nil, &problem
 	}
 
@@ -188,6 +177,44 @@ func (handler *MessageHandler) decodeJSONAPIMessage(r *http.Request, encoding HT
 		return nil, &problem
 	}
 	return msg, nil
+}
+
+func peekJSONAPIDocumentType(body []byte) (string, error) {
+	var env struct {
+		Data json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(body, &env); err != nil {
+		return "", fmt.Errorf("failed to unmarshal JSON:API document: %w", err)
+	}
+
+	raw := bytes.TrimSpace(env.Data)
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return "", errors.New("missing type in JSON:API document data")
+	}
+
+	if raw[0] == '[' {
+		var items []struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(raw, &items); err != nil {
+			return "", fmt.Errorf("failed to unmarshal JSON:API document: %w", err)
+		}
+		if len(items) == 0 || items[0].Type == "" {
+			return "", errors.New("missing type in JSON:API document data")
+		}
+		return items[0].Type, nil
+	}
+
+	var item struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(raw, &item); err != nil {
+		return "", fmt.Errorf("failed to unmarshal JSON:API document: %w", err)
+	}
+	if item.Type == "" {
+		return "", errors.New("missing type in JSON:API document data")
+	}
+	return item.Type, nil
 }
 
 func makeMessageDecoder[P any](decodeFunc func(context.Context, apix.SingleDocument[P]) (messaging.Message, error)) func(*http.Request) (messaging.Message, error) {

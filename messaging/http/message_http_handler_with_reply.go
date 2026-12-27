@@ -1,12 +1,9 @@
 package messaginghttp
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"mime"
 	"net/http"
 
 	"github.com/xfrr/go-cqrsify/messaging"
@@ -105,24 +102,7 @@ func (h *MessageWithReplyHandler) handleError(w http.ResponseWriter, err error) 
 }
 
 func (h *MessageWithReplyHandler) decodeMessageFromHTTPRequest(r *http.Request) (messaging.Message, *apix.Problem) {
-	if h.inner.decoderRegistry == nil {
-		problem := apix.NewInternalServerErrorProblem("no message decoders configured")
-		return nil, &problem
-	}
-
-	mediaType, _, err := mime.ParseMediaType(r.Header.Get(apix.ContentTypeHeaderKey))
-	if err != nil {
-		problem := apix.NewUnsupportedMediaTypeProblem(fmt.Sprintf("invalid Content-Type header: %v", err))
-		return nil, &problem
-	}
-
-	switch mediaType {
-	case apix.ContentTypeJSONAPI.String():
-		return h.decodeJSONAPIMessage(r, HTTPMessageEncodingJSONAPI)
-	default:
-		problem := apix.NewUnsupportedMediaTypeProblem(fmt.Sprintf("unsupported content type: %s", mediaType))
-		return nil, &problem
-	}
+	return h.inner.decodeMessageFromHTTPRequest(r)
 }
 
 func (h *MessageWithReplyHandler) encodeMessage(ctx context.Context, msg messaging.Message) (*EncodedMessage, error) {
@@ -144,68 +124,4 @@ func (h *MessageWithReplyHandler) encodeMessage(ctx context.Context, msg messagi
 		ContentType: encodedMsg.ContentType,
 		Data:        encodedMsg.Data,
 	}, nil
-}
-
-func (h *MessageWithReplyHandler) decodeJSONAPIMessage(r *http.Request, encoding HTTPMessageEncoding) (messaging.Message, *apix.Problem) {
-	// Read entire (bounded) body so we can unmarshal multiple times.
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-			problem := apix.NewProblem(
-				http.StatusRequestEntityTooLarge,
-				http.StatusText(http.StatusRequestEntityTooLarge),
-				"request body too large",
-			)
-			return nil, &problem
-		}
-		problem := apix.NewBadRequestProblem(fmt.Sprintf("failed to read request body: %s", err))
-		return nil, &problem
-	}
-
-	// Restore body for downstream decoder
-	r.Body = io.NopCloser(bytes.NewReader(body))
-
-	// Minimal struct to peek data.type
-	type peekDoc struct {
-		Data struct {
-			Type string `json:"type"`
-		} `json:"data"`
-	}
-
-	peek, unmarshallErr := apix.UnmarshalSingleDocument[peekDoc](body)
-	if unmarshallErr != nil {
-		problem := apix.NewBadRequestProblem(fmt.Sprintf("failed to unmarshal JSON:API document: %s", unmarshallErr))
-		return nil, &problem
-	}
-
-	msgType := peek.Data.Type
-	if msgType == "" {
-		problem := apix.NewBadRequestProblem("missing type in JSON:API document data")
-		return nil, &problem
-	}
-
-	decoder, err := h.inner.decoderRegistry.Get(msgType, encoding)
-	if err != nil {
-		switch {
-		case errors.Is(err, ErrMessageDecoderNotFoundForType):
-			problem := apix.NewNotFoundProblem(fmt.Sprintf("no decoder registered for message type: %s", msgType))
-			return nil, &problem
-		case errors.Is(err, ErrMessageDecoderNotFoundForEncoding):
-			problem := apix.NewUnsupportedMediaTypeProblem(fmt.Sprintf("no decoder registered for message type %q and encoding %q", msgType, encoding))
-			return nil, &problem
-		default:
-			problem := apix.NewInternalServerErrorProblem(fmt.Sprintf("failed to get decoder for message type %q and encoding %q: %v", msgType, encoding, err))
-			return nil, &problem
-		}
-	}
-
-	// Ensure the decoder sees the same body
-	r.Body = io.NopCloser(bytes.NewReader(body))
-
-	msg, err := decoder(r)
-	if err != nil {
-		problem := apix.NewBadRequestProblem(fmt.Sprintf("failed to decode message %q: %v", msgType, err))
-		return nil, &problem
-	}
-	return msg, nil
 }

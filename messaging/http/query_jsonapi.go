@@ -6,11 +6,11 @@ import (
 )
 
 // CreateBaseQueryFromSingleDocument creates a BaseQuery from a JSON:API single document.
-// It extracts the ID from the document and sets the source to "cqrsify.http".
+// It extracts the ID from the document and leaves the source empty unless provided in meta.
 //
-// - If the document contains a "source" meta field, it will be used as the source instead.
+// - If the document contains a "source" meta field, it will be used as the source.
 //
-// - If the document contains a "timestamp" meta field, it will be parsed and used as the timestamp instead of time.Now().
+// - If the document contains a "timestamp" meta field, it will be parsed and used as the timestamp instead of time.Now().UTC().
 //
 // - The "timestamp" meta field must be in RFC3339 format.
 //

@@ -2,6 +2,7 @@ package messaginghttp
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/xfrr/go-cqrsify/messaging"
 )
@@ -15,7 +16,13 @@ type commandDispatcherWrapper struct {
 func (w *commandDispatcherWrapper) Publish(ctx context.Context, msgs ...messaging.Message) error {
 	commands := make([]messaging.Command, len(msgs))
 	for i, m := range msgs {
-		cmd, _ := m.(messaging.Command)
+		cmd, ok := m.(messaging.Command)
+		if !ok {
+			return messaging.InvalidMessageTypeError{
+				Expected: "messaging.Command",
+				Actual:   fmt.Sprintf("%T", m),
+			}
+		}
 		commands[i] = cmd
 	}
 	return w.dispatcher.Dispatch(ctx, commands...)

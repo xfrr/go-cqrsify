@@ -2,19 +2,23 @@ package messaging
 
 import (
 	"context"
+	"fmt"
 	"time"
 )
 
 // MessageHandlerMiddleware is a middleware for message handlers.
 type MessageHandlerMiddleware func(next MessageHandler[Message]) MessageHandler[Message]
 
-// RecoverMiddleware shields the bus from panics in handlers.
+// RecoverMiddleware shields the bus from panics in handlers and converts them to errors.
 func RecoverMiddleware(cb func(r any)) MessageHandlerMiddleware {
 	return func(next MessageHandler[Message]) MessageHandler[Message] {
-		return MessageHandlerFn[Message](func(ctx context.Context, msg Message) error {
+		return MessageHandlerFn[Message](func(ctx context.Context, msg Message) (err error) {
 			defer func() {
 				if r := recover(); r != nil {
-					cb(r)
+					if cb != nil {
+						cb(r)
+					}
+					err = fmt.Errorf("handler panicked: %v", r)
 				}
 			}()
 			return next.Handle(ctx, msg)
@@ -36,19 +40,34 @@ func TimeoutMiddleware(d time.Duration) MessageHandlerMiddleware {
 	}
 }
 
-// RetryBackoffMiddleware retries the handler with exponential backoff on error.
+// RetryBackoffMiddleware retries the handler with exponential backoff on error,
+// respecting context cancellation and avoiding sleeping after the last attempt.
 func RetryBackoffMiddleware(attempts int, initialDelay time.Duration) MessageHandlerMiddleware {
 	return func(next MessageHandler[Message]) MessageHandler[Message] {
 		return MessageHandlerFn[Message](func(ctx context.Context, msg Message) error {
+			maxAttempts := max(attempts, 1)
 			var err error
 			delay := initialDelay
-			for range attempts {
+			for i := range maxAttempts {
 				err = next.Handle(ctx, msg)
 				if err == nil {
 					return nil
 				}
-				time.Sleep(delay)
-				delay *= 2
+				if i == maxAttempts-1 {
+					break
+				}
+				if delay > 0 {
+					timer := time.NewTimer(delay)
+					select {
+					case <-ctx.Done():
+						timer.Stop()
+						return ctx.Err()
+					case <-timer.C:
+					}
+					delay *= 2
+				} else if ctx.Err() != nil {
+					return ctx.Err()
+				}
 			}
 			return err
 		})
