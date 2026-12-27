@@ -23,6 +23,7 @@ type HTTPMessageEncoding string
 
 const (
 	HTTPMessageEncodingJSONAPI HTTPMessageEncoding = HTTPMessageEncoding(apix.ContentTypeJSONAPI)
+	HTTPMessageEncodingJSON    HTTPMessageEncoding = "application/json"
 	defaultMaxBodyBytes                            = int64(1 << 20) // 1 MiB sane default
 )
 
@@ -119,14 +120,20 @@ func (handler *MessageHandler) decodeMessageFromHTTPRequest(r *http.Request) (me
 
 	switch mediaType {
 	case apix.ContentTypeJSONAPI.String():
-		return handler.decodeJSONAPIMessage(r, HTTPMessageEncodingJSONAPI)
+		return handler.decodeWithPeeker(r, HTTPMessageEncodingJSONAPI, peekJSONAPIDocumentType)
+	case string(HTTPMessageEncodingJSON):
+		return handler.decodeWithPeeker(r, HTTPMessageEncodingJSON, peekJSONMessageType)
 	default:
 		problem := apix.NewUnsupportedMediaTypeProblem(fmt.Sprintf("unsupported content type: %s", mediaType))
 		return nil, &problem
 	}
 }
 
-func (handler *MessageHandler) decodeJSONAPIMessage(r *http.Request, encoding HTTPMessageEncoding) (messaging.Message, *apix.Problem) {
+func (handler *MessageHandler) decodeWithPeeker(
+	r *http.Request,
+	encoding HTTPMessageEncoding,
+	peeker func([]byte) (string, error),
+) (messaging.Message, *apix.Problem) {
 	// Read entire (bounded) body so we can unmarshal multiple times.
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -146,8 +153,7 @@ func (handler *MessageHandler) decodeJSONAPIMessage(r *http.Request, encoding HT
 	// Restore body for downstream decoder
 	r.Body = io.NopCloser(bytes.NewReader(body))
 
-	// Peek data.type supporting both JSON:API SingleDocument (object) and ManyDocument (array).
-	msgType, peekErr := peekJSONAPIDocumentType(body)
+	msgType, peekErr := peeker(body)
 	if peekErr != nil {
 		problem := apix.NewBadRequestProblem(peekErr.Error())
 		return nil, &problem
@@ -177,6 +183,19 @@ func (handler *MessageHandler) decodeJSONAPIMessage(r *http.Request, encoding HT
 		return nil, &problem
 	}
 	return msg, nil
+}
+
+func peekJSONMessageType(body []byte) (string, error) {
+	var env struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(body, &env); err != nil {
+		return "", fmt.Errorf("failed to unmarshal JSON message: %w", err)
+	}
+	if env.Type == "" {
+		return "", errors.New("missing type in JSON message")
+	}
+	return env.Type, nil
 }
 
 func peekJSONAPIDocumentType(body []byte) (string, error) {
@@ -245,9 +264,41 @@ func RegisterJSONSingleDocumentMessageDecoder[A any](handler *MessageHandler, ms
 	)
 }
 
+// RegisterJSONMessageDecoder registers a plain application/json decoder for the given message type.
+// If a decoder for the same message type and encoding already exists, an error is returned.
+func RegisterJSONMessageDecoder[P any](
+	handler *MessageHandler,
+	msgType string,
+	decodeFunc func(context.Context, messaging.JSONMessage[P]) (messaging.Message, error),
+) error {
+	return handler.decoderRegistry.Register(
+		msgType,
+		HTTPMessageEncodingJSON,
+		func(r *http.Request) (messaging.Message, error) {
+			defer r.Body.Close()
+
+			bodyBytes, err := io.ReadAll(r.Body)
+			if err != nil {
+				return nil, err
+			}
+
+			var msg messaging.JSONMessage[P]
+			if unmarshalErr := json.Unmarshal(bodyBytes, &msg); unmarshalErr != nil {
+				return nil, unmarshalErr
+			}
+
+			return decodeFunc(r.Context(), msg)
+		},
+	)
+}
+
 // RegisterJSONManyDocumentMessageDecoder registers a JSON:API message decoder for the given message type that decodes ManyDocument.
 // If a decoder for the same message type and encoding already exists, an error is returned.
-func RegisterJSONManyDocumentMessageDecoder[A any](handler *MessageHandler, msgType string, decodeFunc func(apix.ManyDocument[A]) (messaging.Message, error)) error {
+func RegisterJSONManyDocumentMessageDecoder[A any](
+	handler *MessageHandler,
+	msgType string,
+	decodeFunc func(context.Context, apix.ManyDocument[A]) (messaging.Message, error),
+) error {
 	return handler.decoderRegistry.Register(
 		msgType,
 		HTTPMessageEncodingJSONAPI,
@@ -264,7 +315,7 @@ func RegisterJSONManyDocumentMessageDecoder[A any](handler *MessageHandler, msgT
 				return nil, err
 			}
 
-			return decodeFunc(doc)
+			return decodeFunc(r.Context(), doc)
 		},
 	)
 }

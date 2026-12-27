@@ -139,3 +139,39 @@ func RegisterManyDocumentMessageEncoder[T messaging.Message, A any](
 		},
 	)
 }
+
+// RegisterJSONMessageEncoder registers a plain application/json encoder for the given message type.
+// If an encoder for the same message type already exists, an error is returned.
+func RegisterJSONMessageEncoder[T messaging.Message, P any](
+	handler *MessageWithReplyHandler,
+	msgType string,
+	encodeFunc func(context.Context, T) (messaging.JSONMessage[P], error),
+) error {
+	return handler.encoderRegistry.Register(
+		msgType,
+		MessageEncoder{
+			contentType: apix.ContentType(HTTPMessageEncodingJSON),
+			encodeFn: func(ctx context.Context, msg messaging.Message) (*EncodedMessage, error) {
+				castedMsg, ok := msg.(T)
+				if !ok {
+					return nil, fmt.Errorf("invalid message type: expected %T, got %T", castedMsg, msg)
+				}
+
+				jm, err := encodeFunc(ctx, castedMsg)
+				if err != nil {
+					return nil, err
+				}
+
+				body, err := json.Marshal(jm)
+				if err != nil {
+					return nil, err
+				}
+
+				return &EncodedMessage{
+					ContentType: apix.ContentType(HTTPMessageEncodingJSON),
+					Data:        body,
+				}, nil
+			},
+		},
+	)
+}

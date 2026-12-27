@@ -204,7 +204,7 @@ func TestServeHTTP_ManyDocumentDecoder_Success(t *testing.T) {
 	h := messaginghttp.NewMessageHandler(pub)
 
 	err := messaginghttp.RegisterJSONManyDocumentMessageDecoder(h, "batch.item",
-		func(doc apix.ManyDocument[struct{}]) (messaging.Message, error) {
+		func(_ context.Context, doc apix.ManyDocument[struct{}]) (messaging.Message, error) {
 			require.Len(t, doc.Data, 2)
 			return &mockMessage{BaseMessage: messaging.NewMessage("batch.item")}, nil
 		})

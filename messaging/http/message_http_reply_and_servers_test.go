@@ -1,14 +1,13 @@
 package messaginghttp_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
 	"github.com/xfrr/go-cqrsify/messaging"
@@ -90,7 +89,7 @@ func TestMessageWithReplyHandler_EndToEndAndErrors(t *testing.T) {
 func TestCommandAndQueryHandlers_WrappersAndGinServers(t *testing.T) {
 	t.Parallel()
 
-	cmdBus := messaging.NewInMemoryCommandBus(messaging.ConfigureInMemoryMessageBusSubjects("create.item"))
+	cmdBus := messaging.NewInMemoryCommandBus(messaging.WithSubjects("create.item"))
 	var dispatchedID string
 	_, err := cmdBus.Subscribe(t.Context(), messaging.MessageHandlerFn[messaging.Command](func(_ context.Context, cmd messaging.Command) error {
 		dispatchedID = cmd.CommandID()
@@ -111,20 +110,7 @@ func TestCommandAndQueryHandlers_WrappersAndGinServers(t *testing.T) {
 	require.Equal(t, http.StatusAccepted, rr.Code)
 	require.Equal(t, "item-7", dispatchedID)
 
-	// Gin servers construct and Shutdown/Close cleanly even before ListenAndServe.
-	gin.SetMode(gin.TestMode)
-	cmdSrv := messaginghttp.NewCommandGINServer(
-		cmdHandler,
-		gin.New(),
-		messaginghttp.WithReadTimeout(2*time.Second),
-		messaginghttp.WithReadHeaderTimeout(time.Second),
-		messaginghttp.WithWriteTimeout(2*time.Second),
-		messaginghttp.WithIdleTimeout(5*time.Second),
-	)
-	require.NoError(t, cmdSrv.Shutdown(t.Context()))
-	require.NoError(t, cmdSrv.Close())
-
-	qryBus := messaging.NewInMemoryQueryBus(messaging.ConfigureInMemoryMessageBusSubjects("get.item"))
+	qryBus := messaging.NewInMemoryQueryBus(messaging.WithSubjects("get.item"))
 	qryHandler := messaginghttp.NewQueryHandler(qryBus)
 
 	// Verify RegisterSingleDocumentMessageEncoder accepts arbitrary DTO attributes (A any).
@@ -138,8 +124,57 @@ func TestCommandAndQueryHandlers_WrappersAndGinServers(t *testing.T) {
 			return apix.NewSingleDocument("item", r.MessageID(), itemDTO{Title: r.Name}), nil
 		},
 	))
+}
 
-	qrySrv := messaginghttp.NewQueryGINServer(qryHandler, gin.New())
-	require.NoError(t, qrySrv.Shutdown(t.Context()))
-	require.NoError(t, qrySrv.Close())
+func TestCommandWithReplyHandler_PlainJSONEncoding(t *testing.T) {
+	t.Parallel()
+
+	type createPayload struct {
+		Name string `json:"name"`
+	}
+	type createReplyPayload struct {
+		Created string `json:"created"`
+	}
+	type createCmd struct {
+		messaging.BaseCommand
+		Name string
+	}
+
+	cmdBus := messaging.NewInMemoryCommandBus(messaging.WithSubjects("item.create"))
+	_, err := cmdBus.SubscribeWithReply(t.Context(), messaging.MessageHandlerWithReplyFn[messaging.Command, messaging.CommandReply](
+		func(_ context.Context, cmd messaging.Command) (messaging.CommandReply, error) {
+			c, ok := cmd.(createCmd)
+			if !ok {
+				return nil, messaging.ErrMessageIsNotCommand
+			}
+			return testQueryReplyMsg{
+				BaseQueryReply: messaging.NewMessage("item.create.reply", messaging.WithID(c.CommandID())),
+				Name:           c.Name,
+			}, nil
+		},
+	))
+	require.NoError(t, err)
+
+	h := messaginghttp.NewCommandWithReplyHandler(cmdBus)
+	require.NoError(t, messaginghttp.RegisterJSONCommandWithReplyDecoder(h, "item.create",
+		func(_ context.Context, jm messaging.JSONMessage[createPayload]) (messaging.Command, error) {
+			return createCmd{
+				BaseCommand: messaging.NewCommandFromJSON(jm),
+				Name:        jm.Payload.Name,
+			}, nil
+		},
+	))
+	require.NoError(t, messaginghttp.RegisterJSONMessageEncoder(h, "item.create.reply",
+		func(_ context.Context, r testQueryReplyMsg) (messaging.JSONMessage[createReplyPayload], error) {
+			return messaging.NewJSONMessage(r, createReplyPayload{Created: r.Name}), nil
+		},
+	))
+
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/commands", bytes.NewReader([]byte(`{"id":"c-1","type":"item.create","payload":{"name":"widget"}}`)))
+	req.Header.Set(apix.ContentTypeHeaderKey, string(messaginghttp.HTTPMessageEncodingJSON))
+	h.ServeHTTP(rr, req)
+
+	require.Equal(t, http.StatusOK, rr.Code)
+	require.Contains(t, rr.Body.String(), `"widget"`)
 }

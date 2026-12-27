@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/xfrr/go-cqrsify/messaging"
 	messaginghttp "github.com/xfrr/go-cqrsify/messaging/http"
+	messaginggin "github.com/xfrr/go-cqrsify/messaging/http/gin"
 	"github.com/xfrr/go-cqrsify/pkg/apix"
 )
 
@@ -41,8 +42,8 @@ func main() {
 
 	// Create inmemory commandBus
 	cmdbus := messaging.NewInMemoryCommandBus(
-		messaging.ConfigureInMemoryMessageBusSubjects(sampleCommandType),
-		messaging.ConfigureInMemoryMessageBusErrorHandler(
+		messaging.WithSubjects(sampleCommandType),
+		messaging.WithErrorHandler(
 			messaging.ErrorHandlerFunc(func(msg messaging.Message, err error) {
 				fmt.Printf("Error handling message of type %s: %v\n", msg.MessageType(), err)
 			}),
@@ -78,7 +79,7 @@ func main() {
 	r.Use(gin.Recovery())
 
 	// Create HTTP Command Server
-	commandHTTPServer := messaginghttp.NewCommandGINServer(cmdHandler, r)
+	commandHTTPServer := messaginggin.NewCommandServer(cmdHandler, r)
 	commandWSServer := messaginghttp.NewCommandWebsocketServer(cmdbus)
 	r.Any("/ws/commands", gin.WrapH(commandWSServer))
 

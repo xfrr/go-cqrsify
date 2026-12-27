@@ -1,8 +1,6 @@
-package messaginghttp
+package messaginggin
 
-import (
-	"time"
-)
+import "time"
 
 const (
 	defaultServerReadHeaderTimeout = 5 * time.Second
@@ -11,15 +9,18 @@ const (
 	defaultServerIdleTimeout       = 60 * time.Second
 )
 
+// ServerConfig configures timeouts and route path for Gin command/query servers.
 type ServerConfig struct {
+	Route             string
 	ReadTimeout       time.Duration
 	ReadHeaderTimeout time.Duration
 	WriteTimeout      time.Duration
 	IdleTimeout       time.Duration
 }
 
-func defaultServerConfig() ServerConfig {
+func defaultServerConfig(defaultRoute string) ServerConfig {
 	return ServerConfig{
+		Route:             defaultRoute,
 		ReadHeaderTimeout: defaultServerReadHeaderTimeout,
 		ReadTimeout:       defaultServerReadTimeout,
 		WriteTimeout:      defaultServerWriteTimeout,
@@ -27,7 +28,17 @@ func defaultServerConfig() ServerConfig {
 	}
 }
 
+// ServerOption configures a Gin command or query server.
 type ServerOption func(*ServerConfig)
+
+// WithRoute sets the HTTP route path mounted on the Gin engine.
+func WithRoute(route string) ServerOption {
+	return func(c *ServerConfig) {
+		if route != "" {
+			c.Route = route
+		}
+	}
+}
 
 // WithReadTimeout sets the maximum duration for reading the entire request, including the body.
 func WithReadTimeout(d time.Duration) ServerOption {

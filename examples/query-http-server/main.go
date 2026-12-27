@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/xfrr/go-cqrsify/messaging"
 	messaginghttp "github.com/xfrr/go-cqrsify/messaging/http"
+	messaginggin "github.com/xfrr/go-cqrsify/messaging/http/gin"
 	"github.com/xfrr/go-cqrsify/pkg/apix"
 )
 
@@ -51,8 +52,8 @@ func main() {
 	defer cancelSignal()
 
 	queryBus := messaging.NewInMemoryQueryBus(
-		messaging.ConfigureInMemoryMessageBusSubjects(sampleQueryType),
-		messaging.ConfigureInMemoryMessageBusErrorHandler(
+		messaging.WithSubjects(sampleQueryType),
+		messaging.WithErrorHandler(
 			messaging.ErrorHandlerFunc(func(msg messaging.Message, err error) {
 				fmt.Printf("Error handling message of type %s: %v\n", msg.MessageType(), err)
 			}),
@@ -96,7 +97,7 @@ func main() {
 	r := gin.New()
 	r.Use(gin.Recovery())
 
-	queryHTTPServer := messaginghttp.NewQueryGINServer(queryHandler, r)
+	queryHTTPServer := messaginggin.NewQueryServer(queryHandler, r)
 
 	go func() {
 		_ = queryHTTPServer.ListenAndServe(":8092")
