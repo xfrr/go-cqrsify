@@ -481,11 +481,11 @@ Write project Markdown files in English.
 
 ## reply.language
 
-Use the requested language or the active user’s preferred language.
+Use the requested language or the active user's preferred language.
 
 ## reply.format
 
-Respect the requested format and the active user’s preferences for progress updates.
+Respect the requested format and the active user's preferences for progress updates.
 
 ## execution.boundaries
 
@@ -504,7 +504,7 @@ Scale checks to risk.
 
 ## checks.recovery
 
-Investigate failures, correct the cause within scope and rerun affected checks. Adapt recovery to the active user’s preferences.
+Investigate failures, correct the cause within scope and rerun affected checks. Adapt recovery to the active user's preferences.
 
 ## reply.summary
 
