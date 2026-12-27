@@ -36,12 +36,12 @@ func CastAggregate[OutID comparable, InID comparable](a Aggregate[InID]) (*BaseA
 	}
 
 	var version AggregateVersion
-	if va, ok := a.(VersionedAggregate[InID]); ok {
+	if va, isVersioned := a.(VersionedAggregate[InID]); isVersioned {
 		version = va.AggregateVersion()
 	}
 
 	var events []Event
-	if ea, ok := a.(EventSourcedAggregate[InID]); ok {
+	if ea, isEventSourced := a.(EventSourcedAggregate[InID]); isEventSourced {
 		events = ea.AggregateEvents()
 	}
 

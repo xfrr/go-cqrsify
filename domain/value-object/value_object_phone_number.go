@@ -49,11 +49,11 @@ func (pn PhoneNumber) Validate() error {
 	var errs []ValidationError
 
 	if pn.countryCode == "" {
-		errs = append(errs, ValidationError{Field: "countryCode", Message: "cannot be empty"})
+		errs = append(errs, ValidationError{Field: "countryCode", Message: errMsgCannotBeEmpty})
 	}
 
 	if pn.number == "" {
-		errs = append(errs, ValidationError{Field: "number", Message: "cannot be empty"})
+		errs = append(errs, ValidationError{Field: "number", Message: errMsgCannotBeEmpty})
 	}
 
 	fullNumber := pn.FullNumber()

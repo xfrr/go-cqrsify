@@ -9,11 +9,11 @@ import (
 var _ ValueObject = (*Address)(nil)
 
 var (
-	ErrEmptyStreet  = ValidationError{Field: "street", Message: "cannot be empty"}
-	ErrEmptyCity    = ValidationError{Field: "city", Message: "cannot be empty"}
-	ErrEmptyState   = ValidationError{Field: "state", Message: "cannot be empty"}
-	ErrEmptyZipCode = ValidationError{Field: "zipCode", Message: "cannot be empty"}
-	ErrEmptyCountry = ValidationError{Field: "country", Message: "cannot be empty"}
+	ErrEmptyStreet  = ValidationError{Field: "street", Message: errMsgCannotBeEmpty}
+	ErrEmptyCity    = ValidationError{Field: "city", Message: errMsgCannotBeEmpty}
+	ErrEmptyState   = ValidationError{Field: "state", Message: errMsgCannotBeEmpty}
+	ErrEmptyZipCode = ValidationError{Field: "zipCode", Message: errMsgCannotBeEmpty}
+	ErrEmptyCountry = ValidationError{Field: "country", Message: errMsgCannotBeEmpty}
 )
 
 // Address value object

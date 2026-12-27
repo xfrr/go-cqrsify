@@ -90,7 +90,7 @@ func (s Sex) Validate() error {
 	var errs []ValidationError
 	if !slices.Contains(AllSexTypes, s.value) {
 		errs = append(errs, ValidationError{
-			Field:   "value",
+			Field:   fieldValue,
 			Message: "invalid sex type",
 		})
 	}
@@ -130,7 +130,7 @@ func ParseSex(value string) (Sex, error) {
 		return NewSex(ComplexSexType)
 	default:
 		return Sex{}, ValidationError{
-			Field:   "value",
+			Field:   fieldValue,
 			Message: "invalid sex type",
 		}
 	}

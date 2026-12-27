@@ -3,6 +3,7 @@ package domain_test
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/xfrr/go-cqrsify/domain"
@@ -71,5 +72,37 @@ func TestNextEvent(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, agg.AggregateEvents(), 2)
 		require.Equal(t, 2, handlerCalls)
+	})
+}
+
+func TestHandleEventAndOptions(t *testing.T) {
+	type customEvent struct {
+		domain.BaseEvent
+		Value string
+	}
+
+	t.Run("invokes typed handler and returns InvalidEventTypeError on mismatch", func(t *testing.T) {
+		agg := domain.NewAggregate("agg-1", "Order")
+		var received string
+		domain.HandleEvent(agg, "custom.event", func(_ *domain.BaseAggregate[string], e customEvent) error {
+			received = e.Value
+			return nil
+		})
+
+		ts := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
+		validEvt := customEvent{
+			BaseEvent: domain.NewEvent("custom.event", domain.CreateEventAggregateRef(agg), domain.WithEventTimestamp(ts)),
+			Value:     "hello",
+		}
+		require.Equal(t, ts, validEvt.Timestamp())
+
+		require.NoError(t, domain.NextEvent(agg, validEvt))
+		require.Equal(t, "hello", received)
+
+		wrongEvt := domain.NewEvent("custom.event", domain.CreateEventAggregateRef(agg))
+		err := domain.NextEvent(agg, wrongEvt)
+		var typeErr domain.InvalidEventTypeError
+		require.ErrorAs(t, err, &typeErr)
+		require.Contains(t, typeErr.Error(), "invalid event type")
 	})
 }

@@ -46,11 +46,11 @@ func (pn PersonName) Validate() error {
 	var errs []ValidationError
 
 	if pn.firstName == "" {
-		errs = append(errs, ValidationError{Field: "firstName", Message: "cannot be empty"})
+		errs = append(errs, ValidationError{Field: "firstName", Message: errMsgCannotBeEmpty})
 	}
 
 	if pn.lastName == "" {
-		errs = append(errs, ValidationError{Field: "lastName", Message: "cannot be empty"})
+		errs = append(errs, ValidationError{Field: "lastName", Message: errMsgCannotBeEmpty})
 	}
 
 	if len(errs) > 0 {

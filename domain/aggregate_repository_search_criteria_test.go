@@ -27,3 +27,23 @@ func Test_SearchCriteria_NilSafe(t *testing.T) {
 	require.True(t, sut.IsEmpty())
 	require.True(t, sut.Matches(domain.NewAggregate("id-1", "test")))
 }
+
+func Test_SearchCriteria_Matches(t *testing.T) {
+	agg := domain.NewAggregate("id-1", "Order")
+	require.NoError(t, domain.NextEvent(agg, domain.NewEvent("created", domain.CreateEventAggregateRef(agg))))
+	agg.CommitEvents()
+
+	require.True(t, domain.SearchCriteria().IsEmpty())
+	require.True(t, domain.SearchCriteria().Matches(agg))
+
+	byID := domain.SearchCriteria().WithSearchAggregateIDs("id-1")
+	require.False(t, byID.IsEmpty())
+	require.True(t, byID.Matches(agg))
+	require.False(t, domain.SearchCriteria().WithSearchAggregateIDs("id-2").Matches(agg))
+
+	require.True(t, domain.SearchCriteria().WithSearchAggregateNames("Order").Matches(agg))
+	require.False(t, domain.SearchCriteria().WithSearchAggregateNames("Other").Matches(agg))
+
+	require.True(t, domain.SearchCriteria().WithSearchAggregateVersions(1).Matches(agg))
+	require.False(t, domain.SearchCriteria().WithSearchAggregateVersions(2).Matches(agg))
+}

@@ -94,7 +94,7 @@ func TestInMemory_Load(t *testing.T) {
 
 	// add and apply a event to the aggregate
 	evt := domain.NewEvent("cname", domain.CreateEventAggregateRef(agg))
-	domain.NextEvent(agg, evt)
+	require.NoError(t, domain.NextEvent(agg, evt))
 
 	// save the aggregate
 	err := sut.Save(ctx, agg)
@@ -120,7 +120,7 @@ func TestInMemory_LoadVersion(t *testing.T) {
 
 	// add and apply a event to the aggregate
 	evt := domain.NewEvent("cname", domain.CreateEventAggregateRef(agg))
-	domain.NextEvent(agg, evt)
+	require.NoError(t, domain.NextEvent(agg, evt))
 
 	// save the aggregate
 	err := sut.Save(ctx, agg)
@@ -151,7 +151,7 @@ func TestInMemory_Search(t *testing.T) {
 		require.NoError(t, err, "Search() error = %v, want nil", err)
 
 		expectedN := 3
-		require.Equal(t, expectedN, len(aggs), "expected %d aggregates, got %d", expectedN, len(aggs))
+		require.Len(t, aggs, expectedN, "expected %d aggregates, got %d", expectedN, len(aggs))
 	})
 
 	t.Run("should return aggregates with provided ids", func(t *testing.T) {
@@ -160,7 +160,7 @@ func TestInMemory_Search(t *testing.T) {
 		require.NoError(t, err, "Search() error = %v, want nil", err)
 
 		expectedN := 2
-		require.Equal(t, expectedN, len(aggs), "expected %d aggregates, got %d", expectedN, len(aggs))
+		require.Len(t, aggs, expectedN, "expected %d aggregates, got %d", expectedN, len(aggs))
 
 		expected := ids
 		for i, agg := range aggs {
@@ -174,7 +174,7 @@ func TestInMemory_Search(t *testing.T) {
 		require.NoError(t, err, "Search() error = %v, want nil", err)
 
 		expectedN := 2
-		require.Equal(t, expectedN, len(aggs), "expected %d aggregates, got %d", expectedN, len(aggs))
+		require.Len(t, aggs, expectedN, "expected %d aggregates, got %d", expectedN, len(aggs))
 
 		expected := names
 		for i, agg := range aggs {
@@ -188,7 +188,7 @@ func TestInMemory_Search(t *testing.T) {
 		require.NoError(t, err, "Search() error = %v, want nil", err)
 
 		expectedN := 3
-		require.Equal(t, expectedN, len(aggs), "expected %d aggregates, got %d", expectedN, len(aggs))
+		require.Len(t, aggs, expectedN, "expected %d aggregates, got %d", expectedN, len(aggs))
 
 		expectedV := version
 		for _, agg := range aggs {
@@ -317,8 +317,4 @@ func newEventSourcedAggregateRepositoryWithAggregates(t *testing.T, aggregates .
 		require.NoError(t, err, "failed to save aggregate: %v", err)
 	}
 	return repo
-}
-
-type testEventPayload struct {
-	id string
 }

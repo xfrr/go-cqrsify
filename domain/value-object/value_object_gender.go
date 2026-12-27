@@ -60,7 +60,7 @@ func (g Gender) Validate() error {
 	var errs []ValidationError
 	if !g.IsValid() {
 		errs = append(errs, ValidationError{
-			Field:   "value",
+			Field:   fieldValue,
 			Message: "invalid gender type",
 		})
 	}
@@ -90,7 +90,7 @@ func ParseGender(value string) (Gender, error) {
 		return NewGender(OtherGenderType)
 	default:
 		return Gender{}, ValidationError{
-			Field:   "value",
+			Field:   fieldValue,
 			Message: "invalid gender type",
 		}
 	}

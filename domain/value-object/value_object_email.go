@@ -45,9 +45,9 @@ func (e Email) Validate() error {
 	var errs []ValidationError
 	switch {
 	case e.value == "":
-		errs = append(errs, ValidationError{Field: "value", Message: "email cannot be empty"})
+		errs = append(errs, ValidationError{Field: fieldValue, Message: "email cannot be empty"})
 	case !emailRegex.MatchString(e.value):
-		errs = append(errs, ValidationError{Field: "value", Message: "invalid email format"})
+		errs = append(errs, ValidationError{Field: fieldValue, Message: "invalid email format"})
 	}
 	return ValidationErrors(errs)
 }

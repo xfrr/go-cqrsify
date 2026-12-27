@@ -3,6 +3,7 @@ package domain_test
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -15,14 +16,28 @@ func TestRestoreStateFromHistory_ValidHistory(t *testing.T) {
 
 	err := domain.RestoreAggregateFromHistory(agg, events)
 	require.NoError(t, err)
+	require.Equal(t, domain.AggregateVersion(5), agg.AggregateVersion())
+}
+
+func TestRestoreStateFromHistory_ApplyError(t *testing.T) {
+	agg := domain.NewAggregate("agg-1", "agg-test")
+	events := makeEvents(agg.AggregateID(), agg.AggregateName(), 2)
+
+	applyErr := errors.New("apply failed")
+	agg.HandleEvent(events[0].Name(), func(_ domain.Event) error {
+		return applyErr
+	})
+
+	err := domain.RestoreAggregateFromHistory(agg, events)
+	require.ErrorIs(t, err, applyErr)
 }
 
 func makeEvents(aggID, aggName string, n int) []domain.Event {
-	events := []domain.Event{}
+	events := make([]domain.Event, 0, n)
 	agg := domain.NewAggregate(aggID, aggName)
 	defer agg.ClearEvents()
 
-	for range make([]int, n) {
+	for range n {
 		evt := domain.NewEvent(
 			randomStr(),
 			domain.CreateEventAggregateRef(agg),
@@ -33,10 +48,6 @@ func makeEvents(aggID, aggName string, n int) []domain.Event {
 	}
 
 	return events
-}
-
-type mockAggregate struct {
-	*domain.BaseAggregate[string]
 }
 
 func randomStr() string {

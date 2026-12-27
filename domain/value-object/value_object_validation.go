@@ -8,6 +8,7 @@ import (
 
 const (
 	errMsgCannotBeEmpty = "cannot be empty"
+	fieldValue          = "value"
 )
 
 // ValidationError represents validation errors for value objects

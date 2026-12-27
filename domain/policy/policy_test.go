@@ -21,7 +21,7 @@ type agePolicy struct {
 	MinAge int
 }
 
-func (p *agePolicy) Evaluate(ctx context.Context, user User) policy.Result {
+func (p *agePolicy) Evaluate(_ context.Context, user User) policy.Result {
 	if user.Age < p.MinAge {
 		return policy.Deny("User does not meet age requirement", "INSUFFICIENT_AGE")
 	}
@@ -39,7 +39,7 @@ type isActiveUserPolicy struct {
 	policy.BasePolicy
 }
 
-func (p *isActiveUserPolicy) Evaluate(ctx context.Context, user User) policy.Result {
+func (p *isActiveUserPolicy) Evaluate(_ context.Context, user User) policy.Result {
 	if !user.IsActive {
 		return policy.Deny("User is not active", "INACTIVE_USER")
 	}
@@ -250,7 +250,7 @@ func TestConditionalPolicy(t *testing.T) {
 	basePolicy := newAgePolicy(18)
 
 	t.Run("Evaluates wrapped policy when condition is true", func(t *testing.T) {
-		condition := func(ctx context.Context, user User) bool {
+		condition := func(_ context.Context, user User) bool {
 			return user.IsActive
 		}
 
@@ -264,7 +264,7 @@ func TestConditionalPolicy(t *testing.T) {
 	})
 
 	t.Run("Skips wrapped policy when condition is false", func(t *testing.T) {
-		condition := func(ctx context.Context, user User) bool {
+		condition := func(_ context.Context, user User) bool {
 			return user.IsActive
 		}
 
@@ -278,7 +278,7 @@ func TestConditionalPolicy(t *testing.T) {
 	})
 
 	t.Run("Name returns correct policy name", func(t *testing.T) {
-		condition := func(ctx context.Context, user User) bool { return true }
+		condition := func(_ context.Context, _ User) bool { return true }
 		conditional := policy.NewConditionalPolicy("test-conditional", condition, basePolicy)
 
 		assert.Equal(t, "test-conditional", conditional.Name())
@@ -331,7 +331,7 @@ func (mp *MockPolicy) Name() string {
 	return mp.name
 }
 
-func (mp *MockPolicy) Evaluate(ctx context.Context, subject User) policy.Result {
+func (mp *MockPolicy) Evaluate(_ context.Context, _ User) policy.Result {
 	mp.callCount++
 	return mp.result
 }
@@ -389,7 +389,7 @@ func BenchmarkPolicyEvaluation(b *testing.B) {
 	ctx := context.Background()
 
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for range b.N {
 		policy.Evaluate(ctx, user)
 	}
 }
@@ -405,7 +405,7 @@ func BenchmarkCompositePolicyEvaluation(b *testing.B) {
 	ctx := context.Background()
 
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for range b.N {
 		composite.Evaluate(ctx, user)
 	}
 }
@@ -419,7 +419,7 @@ func BenchmarkPolicyEngine(b *testing.B) {
 	ctx := context.Background()
 
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for range b.N {
 		engine.EvaluateAll(ctx, user)
 	}
 }

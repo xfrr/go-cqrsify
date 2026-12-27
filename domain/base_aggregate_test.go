@@ -91,4 +91,17 @@ func TestBase(t *testing.T) {
 		base := domain.NewAggregate("test-id", "test-name")
 		assert.Equal(t, domain.AggregateVersion(0), base.AggregateVersion())
 	})
+
+	t.Run("it should cast aggregate ID types", func(t *testing.T) {
+		base := domain.NewAggregate("test-id", "test-name")
+		require.NoError(t, domain.NextEvent(base, domain.NewEvent("created", domain.CreateEventAggregateRef(base))))
+
+		casted, ok := domain.CastAggregate[string](base)
+		require.True(t, ok)
+		require.Equal(t, "test-id", casted.AggregateID())
+		require.Len(t, casted.AggregateEvents(), 1)
+
+		_, ok = domain.CastAggregate[int](base)
+		require.False(t, ok)
+	})
 }

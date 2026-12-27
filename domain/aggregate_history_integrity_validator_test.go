@@ -52,4 +52,33 @@ func TestVerifyHistoryIntegrity_InvalidHistory_UnexpectedVersion(t *testing.T) {
 	expectedError := domain.NewHistoryIntegrityError("history integrity error")
 	err := domain.VerifyHistoryIntegrity(agg, events)
 	require.ErrorAs(t, err, &expectedError)
+	require.Contains(t, err.Error(), "VERSION_MISMATCH")
+}
+
+func TestVerifyHistoryIntegrity_InputValidation(t *testing.T) {
+	t.Run("nil aggregate", func(t *testing.T) {
+		err := domain.VerifyHistoryIntegrity[string](nil, domain.History{})
+		require.ErrorIs(t, err, domain.ErrNilAggregate)
+	})
+
+	t.Run("empty history", func(t *testing.T) {
+		agg := domain.NewAggregate("agg-1", "Order")
+		err := domain.VerifyHistoryIntegrity(agg, domain.History{})
+		require.ErrorIs(t, err, domain.ErrEmptyEventHistory)
+	})
+
+	t.Run("nil event in history", func(t *testing.T) {
+		agg := domain.NewAggregate("agg-1", "Order")
+		err := domain.VerifyHistoryIntegrity(agg, domain.History{nil})
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "NIL_EVENT")
+	})
+
+	t.Run("nil aggregate reference in event", func(t *testing.T) {
+		agg := domain.NewAggregate("agg-1", "Order")
+		evt := domain.NewEvent("broken", nil)
+		err := domain.VerifyHistoryIntegrity(agg, domain.History{evt})
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "NIL_EVENT_REF")
+	})
 }

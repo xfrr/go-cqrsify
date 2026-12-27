@@ -81,7 +81,7 @@ func (m Money) Validate() error {
 	}
 
 	if m.currencyISO == "" {
-		errs = append(errs, ValidationError{Field: "currency", Message: "cannot be empty"})
+		errs = append(errs, ValidationError{Field: "currency", Message: errMsgCannotBeEmpty})
 	} else if len(m.currencyISO) != currencyLength {
 		errs = append(errs, ValidationError{Field: "currency", Message: fmt.Sprintf("must be %d characters (ISO 4217)", currencyLength)})
 	}
