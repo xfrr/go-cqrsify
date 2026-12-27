@@ -269,6 +269,12 @@ func (r *Runner) isEligibleForRun(inst *Instance) bool {
 	if inst == nil {
 		return false
 	}
+	if inst.Status == StatusWaiting {
+		now := r.coord.now()
+		dueRetry := !inst.NextRetryAt.IsZero() && !now.Before(inst.NextRetryAt)
+		expiredWait := !inst.WaitDeadline.IsZero() && now.After(inst.WaitDeadline)
+		return dueRetry || expiredWait
+	}
 	if !inst.Terminal() {
 		return true
 	}

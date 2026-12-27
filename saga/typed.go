@@ -26,6 +26,9 @@ type TypedStepCompensation[T any] func(ctx context.Context, ex *TypedExecution[T
 // TypedIdempotencyFn computes an idempotency key from a strongly-typed execution.
 type TypedIdempotencyFn[T any] func(ex *TypedExecution[T]) string
 
+// TypedPredicate evaluates whether a conditional typed step should execute.
+type TypedPredicate[T any] func(ex *TypedExecution[T]) bool
+
 // TypedDefinition wraps a validated *Definition associated with state type T.
 type TypedDefinition[T any] struct {
 	def *Definition
@@ -138,6 +141,24 @@ func (sb *TypedStepBuilder[T]) CompensationRetry(opts retry.Options) *TypedStepB
 	return sb
 }
 
+// When attaches a typed predicate; if it returns false, the step is marked StatusSkipped.
+func (sb *TypedStepBuilder[T]) When(pred TypedPredicate[T]) *TypedStepBuilder[T] {
+	if pred != nil {
+		sb.step().When = func(ex *Execution) bool {
+			var state T
+			_ = unmarshalState(ex.Instance.State, &state)
+			return pred(&TypedExecution[T]{Execution: ex, State: &state})
+		}
+	}
+	return sb
+}
+
+// Pivot marks the step as a point of no return (no compensation if later steps fail).
+func (sb *TypedStepBuilder[T]) Pivot() *TypedStepBuilder[T] {
+	sb.step().Pivot = true
+	return sb
+}
+
 // Done returns to the parent TypedBuilder[T].
 func (sb *TypedStepBuilder[T]) Done() *TypedBuilder[T] { return sb.parent }
 
@@ -203,6 +224,18 @@ func (tc *TypedCoordinator[T]) Cancel(ctx context.Context, sagaID string) error 
 
 func (tc *TypedCoordinator[T]) RetryCompensation(ctx context.Context, sagaID string) error {
 	return tc.coord.RetryCompensation(ctx, sagaID)
+}
+
+func (tc *TypedCoordinator[T]) Resume(ctx context.Context, sagaID, stepName string, outputs map[string]any) error {
+	return tc.coord.Resume(ctx, sagaID, stepName, outputs)
+}
+
+func (tc *TypedCoordinator[T]) ResumeAndRun(ctx context.Context, sagaID, stepName string, outputs map[string]any) error {
+	return tc.coord.ResumeAndRun(ctx, sagaID, stepName, outputs)
+}
+
+func (tc *TypedCoordinator[T]) FailStep(ctx context.Context, sagaID, stepName string, reason error) error {
+	return tc.coord.FailStep(ctx, sagaID, stepName, reason)
 }
 
 // Get loads the saga instance and unmarshals its strongly-typed state T.

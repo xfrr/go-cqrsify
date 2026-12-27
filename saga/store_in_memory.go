@@ -116,6 +116,15 @@ func (m *StoreInMemory) FindRecoverable(_ context.Context, name string, staleBef
 		switch inst.Status {
 		case StatusPending:
 			// Pending sagas are immediately eligible.
+		case StatusWaiting:
+			// Waiting sagas are eligible once a deferred retry is due or a wait deadline has expired.
+			// Use staleBefore as reference if zero is not set; check against time.Now() as fallback
+			// when callers pass staleBefore = now - staleAfter (so check <= now via !after).
+			dueRetry := !inst.NextRetryAt.IsZero() && (staleBefore.IsZero() || !inst.NextRetryAt.After(time.Now()))
+			expiredWait := !inst.WaitDeadline.IsZero() && (staleBefore.IsZero() || !inst.WaitDeadline.After(time.Now()))
+			if !dueRetry && !expiredWait {
+				continue
+			}
 		case StatusRunning, StatusCompensating, StatusFailed, StatusCancelled:
 			if !staleBefore.IsZero() && inst.UpdatedAt.After(staleBefore) {
 				continue

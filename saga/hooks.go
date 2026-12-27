@@ -23,4 +23,8 @@ type Hooks struct {
 	OnStepCompensationOK func(context.Context, *Instance, StepState)
 	// OnStepCompensationKO is called when a step compensation fails.
 	OnStepCompensationKO func(context.Context, *Instance, StepState, error)
+	// OnStepSkipped is called when a conditional step is skipped because its When predicate returned false.
+	OnStepSkipped func(context.Context, *Instance, StepState)
+	// OnSagaWaiting is called when a saga enters StatusWaiting (awaiting an external signal or deferred retry).
+	OnSagaWaiting func(context.Context, *Instance, StepState)
 }

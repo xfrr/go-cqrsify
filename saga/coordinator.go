@@ -82,6 +82,10 @@ type CoordinatorConfig struct {
 	UUIDProvider UUIDProvider
 	// MaxCompTime is the maximum duration for compensation.
 	MaxCompTime time.Duration
+	// DeferRetryThreshold, when > 0, causes step retries whose backoff delay is >= this threshold
+	// to release the lock and transition the saga into StatusWaiting with NextRetryAt set,
+	// rather than sleeping in-process while holding the lock.
+	DeferRetryThreshold time.Duration
 	// RetryFactory builds a retrier for saga step executions.
 	// If nil, a default retrier factory is used.
 	RetryFactory RetryFactory
@@ -108,17 +112,17 @@ const (
 
 // NewCoordinator creates a new saga Coordinator.
 func NewCoordinator(def *Definition, store Store, locker lock.Locker, cfg CoordinatorConfig) *Coordinator {
-	if cfg.RetryFactory == nil {
-		cfg.RetryFactory = stepActionRetryFactory()
-	}
-	if cfg.CompensationRetryFactory == nil {
-		cfg.CompensationRetryFactory = stepCompensationRetryFactory()
-	}
 	if cfg.UUIDProvider == nil {
 		cfg.UUIDProvider = DefaultUUIDProvider
 	}
 	if cfg.TimeProvider == nil {
 		cfg.TimeProvider = DefaultTimeProvider
+	}
+	if cfg.RetryFactory == nil {
+		cfg.RetryFactory = stepActionRetryFactory(cfg.DeferRetryThreshold, cfg.TimeProvider)
+	}
+	if cfg.CompensationRetryFactory == nil {
+		cfg.CompensationRetryFactory = stepCompensationRetryFactory()
 	}
 
 	return &Coordinator{def: def, store: store, locker: locker, cfg: cfg}
@@ -284,6 +288,17 @@ func (c *Coordinator) Run(ctx context.Context, sagaID string) error {
 	if inst.Terminal() {
 		return nil
 	}
+
+	if inst.Status == StatusWaiting {
+		shouldContinue, waitErr := c.handleWaitingInstance(lockCtx, inst, lease)
+		if waitErr != nil {
+			return waitErr
+		}
+		if !shouldContinue {
+			return nil
+		}
+	}
+
 	if runningStatusError := c.ensureRunningStatus(lockCtx, inst); runningStatusError != nil {
 		return runningStatusError
 	}
@@ -297,26 +312,21 @@ func (c *Coordinator) Run(ctx context.Context, sagaID string) error {
 		if errors.Is(stepExecutionErr, ErrLockLost) {
 			return stepExecutionErr
 		}
+		// If the step suspended intentionally (WaitForSignal), state is already persisted as StatusWaiting.
+		if errors.Is(stepExecutionErr, ErrStepSuspended) {
+			return nil
+		}
+		// If retry backoff exceeded DeferRetryThreshold, persist NextRetryAt and release lock cleanly.
+		if deferErr, ok := extractDeferRetryError(stepExecutionErr); ok {
+			return c.deferStepRetry(lockCtx, inst, deferErr.Delay)
+		}
 		// If the caller's context was cancelled (e.g., worker shutdown), stop cleanly
 		// without triggering business compensation so another worker can resume.
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 
-		if c.cfg.Hooks.OnSagaFailed != nil {
-			c.cfg.Hooks.OnSagaFailed(lockCtx, inst, stepExecutionErr)
-		}
-		// mark failed and compensate
-		if setErr := c.setSagaStatus(lockCtx, inst, StatusFailed); setErr != nil {
-			return setErr
-		}
-		if compensationErr := c.compensate(lockCtx, inst, compensationTriggerFailure, lease); compensationErr != nil {
-			if errors.Is(compensationErr, ErrLockLost) {
-				return compensationErr
-			}
-			return fmt.Errorf("step execution failed: %w; compensation failed: %w", stepExecutionErr, compensationErr)
-		}
-		return stepExecutionErr
+		return c.handleStepFailure(lockCtx, inst, stepExecutionErr, lease)
 	}
 
 	if kaErr := lease.Err(); kaErr != nil {
@@ -358,10 +368,120 @@ func (c *Coordinator) Cancel(ctx context.Context, sagaID string) error {
 	if inst.Terminal() {
 		return ErrAlreadyTerminal
 	}
+	if c.hasCompletedPivot(inst) {
+		return ErrPivotReached
+	}
+	inst.NextRetryAt = time.Time{}
+	inst.WaitCorrelationKey = ""
+	inst.WaitDeadline = time.Time{}
 	if sagaStatusErr := c.setSagaStatus(lockCtx, inst, StatusCancelled); sagaStatusErr != nil {
 		return sagaStatusErr
 	}
 	return c.compensate(lockCtx, inst, compensationTriggerCancel, lease)
+}
+
+// Resume completes a step currently suspended in StatusWaiting, merges outputs into its StepData,
+// advances the saga to the next step, and transitions the saga back to StatusRunning.
+// Call Run afterwards (or use ResumeAndRun) to continue executing subsequent steps.
+func (c *Coordinator) Resume(ctx context.Context, sagaID, stepName string, outputs map[string]any) error {
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	if sagaID == "" {
+		return ErrEmptySagaID
+	}
+
+	lockCtx, cleanup, _, err := c.acquireLockWithKeepalive(ctx, sagaID)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+
+	inst, err := c.store.Load(lockCtx, sagaID)
+	if err != nil {
+		return err
+	}
+	if err := c.checkDefinitionVersion(inst); err != nil {
+		return err
+	}
+	if inst.Status != StatusWaiting || inst.Current < 0 || inst.Current >= len(inst.Steps) {
+		return ErrNotWaiting
+	}
+
+	ss := &inst.Steps[inst.Current]
+	if ss.Status != StatusWaiting || ss.Name != stepName {
+		return fmt.Errorf("%w: expected %q (status=%s), got %q", ErrStepNotFound, ss.Name, ss.Status, stepName)
+	}
+
+	if ss.Data == nil {
+		ss.Data = map[string]any{}
+	}
+	for k, v := range outputs {
+		ss.Data[k] = v
+	}
+	inst.Status = StatusRunning
+	inst.WaitCorrelationKey = ""
+	inst.WaitDeadline = time.Time{}
+	inst.NextRetryAt = time.Time{}
+
+	return c.markStepSuccess(lockCtx, inst, ss, ss.Data)
+}
+
+// ResumeAndRun resumes a waiting step and immediately runs the remaining saga steps.
+func (c *Coordinator) ResumeAndRun(ctx context.Context, sagaID, stepName string, outputs map[string]any) error {
+	if err := c.Resume(ctx, sagaID, stepName, outputs); err != nil {
+		return err
+	}
+	return c.Run(ctx, sagaID)
+}
+
+// FailStep marks a waiting step as failed with reason and triggers compensation
+// (unless the saga has already passed a pivot step).
+func (c *Coordinator) FailStep(ctx context.Context, sagaID, stepName string, reason error) error {
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	if sagaID == "" {
+		return ErrEmptySagaID
+	}
+	if reason == nil {
+		reason = errors.New("waiting step failed")
+	}
+
+	lockCtx, cleanup, lease, err := c.acquireLockWithKeepalive(ctx, sagaID)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+
+	inst, err := c.store.Load(lockCtx, sagaID)
+	if err != nil {
+		return err
+	}
+	if err := c.checkDefinitionVersion(inst); err != nil {
+		return err
+	}
+	if inst.Status != StatusWaiting || inst.Current < 0 || inst.Current >= len(inst.Steps) {
+		return ErrNotWaiting
+	}
+
+	ss := &inst.Steps[inst.Current]
+	if ss.Status != StatusWaiting || ss.Name != stepName {
+		return fmt.Errorf("%w: expected %q (status=%s), got %q", ErrStepNotFound, ss.Name, ss.Status, stepName)
+	}
+
+	inst.WaitCorrelationKey = ""
+	inst.WaitDeadline = time.Time{}
+	inst.NextRetryAt = time.Time{}
+	c.onStepFailure(lockCtx, inst, ss, reason)
+	ss.Status = StatusFailed
+	ss.FinishedAt = c.now()
+	inst.FailureReason = "step_signal_failed"
+	if err := c.store.Save(lockCtx, inst); err != nil {
+		return err
+	}
+
+	return c.handleStepFailure(lockCtx, inst, reason, lease)
 }
 
 func (c *Coordinator) newInstance(input map[string]any, metadata map[string]string) (*Instance, error) {
@@ -528,9 +648,23 @@ func (c *Coordinator) runSteps(ctx context.Context, inst *Instance, lease *lease
 		step := c.def.Steps[inst.Current]
 		ss := &inst.Steps[inst.Current]
 
-		// skip if already persisted as completed.
-		if ss.Status == StatusCompleted {
+		// skip if already persisted as completed or skipped.
+		if ss.Status == StatusCompleted || ss.Status == StatusSkipped {
 			inst.Current++
+			continue
+		}
+
+		if step.When != nil && !step.When(c.buildExecution(inst, ss)) {
+			if err := c.markStepSkipped(ctx, inst, ss); err != nil {
+				return err
+			}
+			continue
+		}
+
+		if len(step.Parallel) > 0 {
+			if err := c.runParallelStep(ctx, inst, &step, ss, lease); err != nil {
+				return err
+			}
 			continue
 		}
 
@@ -539,6 +673,230 @@ func (c *Coordinator) runSteps(ctx context.Context, inst *Instance, lease *lease
 		}
 	}
 	return nil
+}
+
+func (c *Coordinator) markStepSkipped(ctx context.Context, inst *Instance, ss *StepState) error {
+	ss.Status = StatusSkipped
+	ss.FinishedAt = c.now()
+	ss.ErrorMsg = ""
+	inst.Current++
+	inst.UpdatedAt = ss.FinishedAt
+	if err := c.store.Save(ctx, inst); err != nil {
+		return err
+	}
+	if c.cfg.Hooks.OnStepSkipped != nil {
+		c.cfg.Hooks.OnStepSkipped(ctx, inst, *ss)
+	}
+	return nil
+}
+
+func (c *Coordinator) handleWaitingInstance(ctx context.Context, inst *Instance, lease *leaseMonitor) (bool, error) {
+	now := c.now()
+	if !inst.NextRetryAt.IsZero() {
+		if now.Before(inst.NextRetryAt) {
+			return false, nil
+		}
+		inst.NextRetryAt = time.Time{}
+		inst.Status = StatusRunning
+		inst.UpdatedAt = now
+		if err := c.store.Save(ctx, inst); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+
+	if !inst.WaitDeadline.IsZero() && now.After(inst.WaitDeadline) {
+		inst.WaitDeadline = time.Time{}
+		inst.WaitCorrelationKey = ""
+		if inst.Current >= 0 && inst.Current < len(inst.Steps) {
+			ss := &inst.Steps[inst.Current]
+			c.onStepFailure(ctx, inst, ss, ErrWaitTimeoutExceeded)
+			ss.Status = StatusFailed
+			ss.FinishedAt = now
+		}
+		inst.FailureReason = "wait_deadline_exceeded"
+		if err := c.store.Save(ctx, inst); err != nil {
+			return false, err
+		}
+		return false, c.handleStepFailure(ctx, inst, ErrWaitTimeoutExceeded, lease)
+	}
+
+	return false, nil
+}
+
+func (c *Coordinator) handleStepFailure(
+	ctx context.Context,
+	inst *Instance,
+	stepExecutionErr error,
+	lease *leaseMonitor,
+) error {
+	if c.cfg.Hooks.OnSagaFailed != nil {
+		c.cfg.Hooks.OnSagaFailed(ctx, inst, stepExecutionErr)
+	}
+	if setErr := c.setSagaStatus(ctx, inst, StatusFailed); setErr != nil {
+		return setErr
+	}
+	// Once a pivot step has completed, compensation is forbidden (retry-forward semantics).
+	if c.hasCompletedPivot(inst) {
+		return stepExecutionErr
+	}
+	if compensationErr := c.compensate(ctx, inst, compensationTriggerFailure, lease); compensationErr != nil {
+		if errors.Is(compensationErr, ErrLockLost) {
+			return compensationErr
+		}
+		return fmt.Errorf("step execution failed: %w; compensation failed: %w", stepExecutionErr, compensationErr)
+	}
+	return stepExecutionErr
+}
+
+func (c *Coordinator) deferStepRetry(ctx context.Context, inst *Instance, delay time.Duration) error {
+	now := c.now()
+	inst.Status = StatusWaiting
+	inst.NextRetryAt = now.Add(delay)
+	inst.UpdatedAt = now
+	var stepSnapshot StepState
+	if inst.Current >= 0 && inst.Current < len(inst.Steps) {
+		inst.Steps[inst.Current].Status = StatusWaiting
+		stepSnapshot = inst.Steps[inst.Current]
+	}
+	if err := c.store.Save(ctx, inst); err != nil {
+		return err
+	}
+	if c.cfg.Hooks.OnSagaWaiting != nil {
+		c.cfg.Hooks.OnSagaWaiting(ctx, inst, stepSnapshot)
+	}
+	return nil
+}
+
+func (c *Coordinator) hasCompletedPivot(inst *Instance) bool {
+	if inst == nil || c.def == nil {
+		return false
+	}
+	limit := min(len(inst.Steps), len(c.def.Steps))
+	for i := range limit {
+		if c.def.Steps[i].Pivot && inst.Steps[i].Status == StatusCompleted {
+			return true
+		}
+	}
+	return false
+}
+
+func extractDeferRetryError(err error) (deferRetryError, bool) {
+	var de deferRetryError
+	if errors.As(err, &de) {
+		return de, true
+	}
+	if cause := retry.Cause(err); cause != nil && errors.As(cause, &de) {
+		return de, true
+	}
+	return deferRetryError{}, false
+}
+
+func (c *Coordinator) runParallelStep(
+	ctx context.Context,
+	inst *Instance,
+	step *Step,
+	ss *StepState,
+	lease *leaseMonitor,
+) error {
+	if err := c.markStepAttemptStart(ctx, inst, *step, ss, ""); err != nil {
+		return err
+	}
+
+	groupCtx, cancelGroup := c.withStepTimeout(ctx, step.Timeout)
+	if cancelGroup != nil {
+		defer cancelGroup()
+	}
+
+	var (
+		mu        sync.Mutex
+		wg        sync.WaitGroup
+		merr      = multierror.New()
+		completed = make([]int, 0, len(step.Parallel))
+		subData   = make(map[string]map[string]any, len(step.Parallel))
+	)
+
+	for idx, sub := range step.Parallel {
+		wg.Add(1)
+		go func(subIdx int, subStep Step) {
+			defer wg.Done()
+			localData := map[string]any{}
+			subEx := &Execution{
+				SagaID:    inst.ID,
+				Def:       c.def,
+				Instance:  inst,
+				StepIndex: inst.Current,
+				StepData:  localData,
+			}
+
+			subCtx, subCancel := c.withStepTimeout(groupCtx, subStep.Timeout)
+			if subCancel != nil {
+				defer subCancel()
+			}
+
+			r := c.cfg.RetryFactory(subStep)
+			err := r.Do(subCtx, func(runCtx context.Context) (actionErr error) {
+				if lErr := lease.Err(); lErr != nil {
+					return lErr
+				}
+				defer func() {
+					if rec := recover(); rec != nil {
+						actionErr = stepPanicError{msg: fmt.Sprintf("parallel step %q panicked: %v", subStep.Name, rec)}
+					}
+				}()
+				return subStep.Action(subEx.WithStepContext(runCtx), subEx)
+			})
+
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				merr.Append(fmt.Errorf("parallel step %q: %w", subStep.Name, err))
+				return
+			}
+			completed = append(completed, subIdx)
+			subData[subStep.Name] = localData
+		}(idx, sub)
+	}
+	wg.Wait()
+
+	if lErr := lease.Err(); lErr != nil {
+		return lErr
+	}
+
+	if merr.HasErrors() {
+		// Compensate branches that succeeded in this parallel group.
+		for _, subIdx := range completed {
+			sub := step.Parallel[subIdx]
+			if sub.Compensate == nil {
+				continue
+			}
+			subEx := &Execution{
+				SagaID:    inst.ID,
+				Def:       c.def,
+				Instance:  inst,
+				StepIndex: inst.Current,
+				StepData:  subData[sub.Name],
+			}
+			_ = sub.Compensate(subEx.WithCompensationContext(ctx), subEx)
+		}
+		actionErr := merr.ErrorOrNil()
+		c.onStepFailure(ctx, inst, ss, actionErr)
+		ss.Status = StatusFailed
+		ss.FinishedAt = c.now()
+		inst.FailureReason = "step_action_failed"
+		if saveErr := c.store.Save(ctx, inst); saveErr != nil {
+			return fmt.Errorf("parallel step failed: %w; save failure state failed: %v", actionErr, saveErr)
+		}
+		return actionErr
+	}
+
+	if ss.Data == nil {
+		ss.Data = map[string]any{}
+	}
+	for name, data := range subData {
+		ss.Data[name] = data
+	}
+	return c.markStepSuccess(ctx, inst, ss, ss.Data)
 }
 
 func (c *Coordinator) runSingleStep(
@@ -613,12 +971,27 @@ func (c *Coordinator) resumeCompensationTrigger(inst *Instance) (bool, compensat
 }
 
 func (c *Coordinator) hasIncompleteCompensation(inst *Instance) bool {
+	if c.hasCompletedPivot(inst) {
+		return false
+	}
 	for i := c.compensationStartIndex(inst); i >= 0; i-- {
 		if i >= len(inst.Steps) || c.def == nil || i >= len(c.def.Steps) {
 			continue
 		}
 		ss := inst.Steps[i]
-		if ss.Status == StatusCompleted && c.def.Steps[i].Compensate != nil {
+		if ss.Status == StatusCompleted && stepHasCompensation(&c.def.Steps[i]) {
+			return true
+		}
+	}
+	return false
+}
+
+func stepHasCompensation(step *Step) bool {
+	if step.Compensate != nil {
+		return true
+	}
+	for i := range step.Parallel {
+		if step.Parallel[i].Compensate != nil {
 			return true
 		}
 	}
@@ -712,7 +1085,7 @@ func (c *Coordinator) compensateSteps(
 
 		step := c.def.Steps[i]
 		ss := &inst.Steps[i]
-		if ss.Status != StatusCompleted || step.Compensate == nil {
+		if ss.Status != StatusCompleted || !stepHasCompensation(&step) {
 			continue
 		}
 
@@ -870,6 +1243,28 @@ func (c *Coordinator) executeAction(
 		if kaErr := lease.Err(); kaErr != nil {
 			return kaErr
 		}
+		// If the step intentionally suspended for an external signal, persist StatusWaiting.
+		var suspendErr SuspendError
+		if errors.As(actionErr, &suspendErr) {
+			now := c.now()
+			ss.Status = StatusWaiting
+			ss.ErrorMsg = ""
+			inst.Status = StatusWaiting
+			inst.WaitCorrelationKey = suspendErr.CorrelationKey
+			if suspendErr.Timeout > 0 {
+				inst.WaitDeadline = now.Add(suspendErr.Timeout)
+			} else {
+				inst.WaitDeadline = time.Time{}
+			}
+			inst.UpdatedAt = now
+			if saveErr := c.store.Save(ctx, inst); saveErr != nil {
+				return fmt.Errorf("save waiting state failed: %w", saveErr)
+			}
+			if c.cfg.Hooks.OnSagaWaiting != nil {
+				c.cfg.Hooks.OnSagaWaiting(ctx, inst, *ss)
+			}
+			return suspendErr
+		}
 		c.onStepFailure(ctx, inst, ss, actionErr)
 		ss.Status = StatusFailed
 		ss.FinishedAt = c.now()
@@ -902,6 +1297,41 @@ func (c *Coordinator) executeCompensation(
 			err = panicErr
 		}
 	}()
+
+	if len(step.Parallel) > 0 {
+		merr := multierror.New()
+		for _, sub := range step.Parallel {
+			if sub.Compensate == nil {
+				continue
+			}
+			var subData map[string]any
+			if ss.Data != nil {
+				if m, ok := ss.Data[sub.Name].(map[string]any); ok {
+					subData = m
+				}
+			}
+			subEx := &Execution{
+				SagaID:    inst.ID,
+				Def:       c.def,
+				Instance:  inst,
+				StepIndex: ex.StepIndex,
+				StepData:  subData,
+			}
+			if compErr := sub.Compensate(subEx.WithCompensationContext(ctx), subEx); compErr != nil {
+				merr.Append(fmt.Errorf("parallel step %q: %w", sub.Name, compErr))
+			}
+		}
+		if merr.HasErrors() {
+			compErr := merr.ErrorOrNil()
+			c.onCompensationFailure(ctx, inst, ss, compErr)
+			inst.FailureReason = FailureReasonCompensationFailed
+			if saveErr := c.store.Save(ctx, inst); saveErr != nil {
+				return fmt.Errorf("compensation failed: %w; save failure state failed: %v", compErr, saveErr)
+			}
+			return compErr
+		}
+		return nil
+	}
 
 	if compensationErr := step.Compensate(ex.WithCompensationContext(ctx), ex); compensationErr != nil {
 		if kaErr := lease.Err(); kaErr != nil {
