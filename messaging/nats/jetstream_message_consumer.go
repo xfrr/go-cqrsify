@@ -146,71 +146,88 @@ func (p *JetStreamMessageConsumer[T]) SubscribeWithReply(
 	}
 
 	cc, err := p.consumer.Consume(func(jmsg jetstream.Msg) {
-		m := p.deserializeMessage(jmsg)
-		if m == nil {
-			return
-		}
-
-		// Extract tracing context from message headers
-		// and create a new context for handling the message
-		msgCtx := p.propagateTracingContext(ctx, jmsg)
-
-		replyMsg, handleErr := handler.Handle(msgCtx, m)
-		if handleErr != nil {
-			wrappedErr := fmt.Errorf("failed to handle message: %w", handleErr)
-			if cqrsifyerrors.IsRetryable(handleErr) || cqrsifyerrors.IsTemporary(handleErr) {
-				p.errAndNak(jmsg, m, wrappedErr)
-				return
-			}
-			p.sendErrorReply(msgCtx, jmsg, handleErr)
-			p.errAndTerm(jmsg, m, "message_handling_failed", wrappedErr)
-			return
-		}
-		if replyMsg == nil {
-			p.errAndTerm(jmsg, m, "nil_reply", errors.New("handler returned nil reply"))
-			return
-		}
-
-		replyData, serializeErr := p.cfg.Serializer.Serialize(replyMsg)
-		if serializeErr != nil {
-			p.errAndTerm(jmsg, m, "reply_serialization_failed", fmt.Errorf("failed to serialize reply message: %w", serializeErr))
-			return
-		}
-
-		replySubject := jmsg.Headers().Get(replyHeaderKey)
-		if replySubject == "" {
-			p.errAndTerm(jmsg, m, "missing_reply_subject", errors.New("missing reply subject in message headers"))
-			return
-		}
-
-		headers := nats.Header{}
-		// Inject tracing context into reply message headers
-		if p.cfg.OTELPropagator != nil {
-			p.cfg.OTELPropagator.Inject(msgCtx, propagation.HeaderCarrier(headers))
-		}
-
-		// Create the reply message
-		natsReplyMsg := &nats.Msg{
-			Subject: replySubject,
-			Data:    replyData,
-			Header:  headers,
-		}
-
-		if _, err := p.js.PublishMsg(msgCtx, natsReplyMsg); err != nil {
-			p.errAndTerm(jmsg, m, "reply_publication_failed", fmt.Errorf("failed to publish reply message: %w", err))
-			return
-		}
-
-		if err := jmsg.Ack(); err != nil {
-			p.handleErr(m, fmt.Errorf("failed to ack message: %w", err))
-			return
-		}
+		p.handleMessageWithReply(ctx, handler, jmsg)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to subscribe with reply: %w", err)
 	}
 
 	return p.unsubscribeFn(cc), nil
+}
+
+func (p *JetStreamMessageConsumer[T]) handleMessageWithReply(
+	ctx context.Context,
+	handler messaging.MessageHandlerWithReply[messaging.Message, messaging.MessageReply],
+	jmsg jetstream.Msg,
+) {
+	m := p.deserializeMessage(jmsg)
+	if m == nil {
+		return
+	}
+
+	// Extract tracing context from message headers
+	// and create a new context for handling the message
+	msgCtx := p.propagateTracingContext(ctx, jmsg)
+
+	replyMsg, handleErr := handler.Handle(msgCtx, m)
+	if handleErr != nil {
+		wrappedErr := fmt.Errorf("failed to handle message: %w", handleErr)
+		if cqrsifyerrors.IsRetryable(handleErr) || cqrsifyerrors.IsTemporary(handleErr) {
+			p.errAndNak(jmsg, m, wrappedErr)
+			return
+		}
+		p.sendErrorReply(msgCtx, jmsg, handleErr)
+		p.errAndTerm(jmsg, m, "message_handling_failed", wrappedErr)
+		return
+	}
+	if replyMsg == nil {
+		p.errAndTerm(jmsg, m, "nil_reply", errors.New("handler returned nil reply"))
+		return
+	}
+
+	if !p.publishReply(msgCtx, jmsg, m, replyMsg) {
+		return
+	}
+
+	if err := jmsg.Ack(); err != nil {
+		p.handleErr(m, fmt.Errorf("failed to ack message: %w", err))
+	}
+}
+
+func (p *JetStreamMessageConsumer[T]) publishReply(
+	msgCtx context.Context,
+	jmsg jetstream.Msg,
+	reqMsg messaging.Message,
+	replyMsg messaging.MessageReply,
+) bool {
+	replyData, serializeErr := p.cfg.Serializer.Serialize(replyMsg)
+	if serializeErr != nil {
+		p.errAndTerm(jmsg, reqMsg, "reply_serialization_failed", fmt.Errorf("failed to serialize reply message: %w", serializeErr))
+		return false
+	}
+
+	replySubject := jmsg.Headers().Get(replyHeaderKey)
+	if replySubject == "" {
+		p.errAndTerm(jmsg, reqMsg, "missing_reply_subject", errors.New("missing reply subject in message headers"))
+		return false
+	}
+
+	headers := nats.Header{}
+	if p.cfg.OTELPropagator != nil {
+		p.cfg.OTELPropagator.Inject(msgCtx, propagation.HeaderCarrier(headers))
+	}
+
+	natsReplyMsg := &nats.Msg{
+		Subject: replySubject,
+		Data:    replyData,
+		Header:  headers,
+	}
+
+	if _, err := p.js.PublishMsg(msgCtx, natsReplyMsg); err != nil {
+		p.errAndTerm(jmsg, reqMsg, "reply_publication_failed", fmt.Errorf("failed to publish reply message: %w", err))
+		return false
+	}
+	return true
 }
 
 func (p *JetStreamMessageConsumer[T]) sendErrorReply(msgCtx context.Context, jmsg jetstream.Msg, handleErr error) {

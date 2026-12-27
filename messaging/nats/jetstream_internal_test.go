@@ -126,8 +126,8 @@ func TestJetStreamPublisher_PublishAndPublishRequest(t *testing.T) {
 	}
 
 	// Publish
-	if err := pub.Publish(t.Context(), messaging.NewMessage("order.created", messaging.WithID("m-1"))); err != nil {
-		t.Fatalf("Publish: %v", err)
+	if pubErr := pub.Publish(t.Context(), messaging.NewMessage("order.created", messaging.WithID("m-1"))); pubErr != nil {
+		t.Fatalf("Publish: %v", pubErr)
 	}
 	if len(js.published) != 1 || js.published[0].Subject != "order.created" {
 		t.Fatalf("unexpected published messages: %+v", js.published)
@@ -241,8 +241,8 @@ func TestJetStreamConsumer_Subscribe_AckNakTermAndUnsubscribe(t *testing.T) {
 	}
 
 	// Unsubscribe drains and waits for Closed()
-	if err := unsub(); err != nil {
-		t.Fatalf("unsub: %v", err)
+	if unsubErr := unsub(); unsubErr != nil {
+		t.Fatalf("unsub: %v", unsubErr)
 	}
 	if !fc.cc.drained.Load() {
 		t.Fatal("expected Drain to be called on unsubscribe")

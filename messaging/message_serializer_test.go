@@ -4,6 +4,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/xfrr/go-cqrsify/messaging"
@@ -104,9 +105,13 @@ func TestJSONSerializerDeserializer_ConcurrentSafety(t *testing.T) {
 			defer wg.Done()
 			for range 20 {
 				b, err := ser.Serialize(msg)
-				require.NoError(t, err)
+				if !assert.NoError(t, err) {
+					return
+				}
 				_, err = deser.Deserialize(b)
-				require.NoError(t, err)
+				if !assert.NoError(t, err) {
+					return
+				}
 			}
 		}()
 	}

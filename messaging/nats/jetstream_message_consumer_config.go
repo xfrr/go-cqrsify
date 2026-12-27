@@ -65,7 +65,6 @@ type JetStreamMessageConsumerConfiger[T jetstream.ConsumerConfig | jetstream.Ord
 
 type jetStreamMessageConsumerConfigFunc[T jetstream.ConsumerConfig | jetstream.OrderedConsumerConfig] func(*JetStreamMessageConsumerConfig[T])
 
-//nolint:unused // implements interface
 func (f jetStreamMessageConsumerConfigFunc[T]) apply(cfg *JetStreamMessageConsumerConfig[T]) {
 	f(cfg)
 }

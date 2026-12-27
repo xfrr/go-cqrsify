@@ -1,6 +1,9 @@
 package messaging
 
-import "log/slog"
+import (
+	"log/slog"
+	"os"
+)
 
 // ErrorHandler defines a function type for handling errors that occur during message processing.
 type ErrorHandler interface {
@@ -15,16 +18,24 @@ func (f ErrorHandlerFunc) Handle(msg Message, err error) {
 	f(msg, err)
 }
 
-// DefaultErrorHandler is a basic implementation of ErrorHandler that logs the error using slog.
-var DefaultErrorHandler ErrorHandler = ErrorHandlerFunc(func(msg Message, err error) {
-	if msg == nil {
-		slog.Error("error processing message", slog.Any("error", err))
-		return
+// NewSlogErrorHandler returns an ErrorHandler that logs failures using the given slog.Logger.
+func NewSlogErrorHandler(logger *slog.Logger) ErrorHandler {
+	if logger == nil {
+		logger = slog.New(slog.NewTextHandler(os.Stderr, nil))
 	}
+	return ErrorHandlerFunc(func(msg Message, err error) {
+		if msg == nil {
+			logger.Error("error processing message", slog.Any("error", err))
+			return
+		}
 
-	slog.Error("error processing message",
-		slog.String("message_type", msg.MessageType()),
-		slog.String("message_id", msg.MessageID()),
-		slog.Any("error", err),
-	)
-})
+		logger.Error("error processing message",
+			slog.String("message_type", msg.MessageType()),
+			slog.String("message_id", msg.MessageID()),
+			slog.Any("error", err),
+		)
+	})
+}
+
+// DefaultErrorHandler is a basic implementation of ErrorHandler that logs the error using slog.
+var DefaultErrorHandler = NewSlogErrorHandler(slog.New(slog.NewTextHandler(os.Stderr, nil)))

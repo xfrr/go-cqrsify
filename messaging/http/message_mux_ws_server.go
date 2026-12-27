@@ -28,7 +28,7 @@ const (
 	// defaultPongWait is the time allowed to read the next pong message from the peer.
 	defaultPongWait = 60 * time.Second
 	// defaultPingPeriod is the period at which pings are sent to the peer. It must be less than pongWait.
-	defaultPingPeriod = (defaultPongWait * 9) / 10
+	defaultPingPeriod = 54 * time.Second
 	// defaultMaxMessageSize is the maximum message size allowed from peer.
 	defaultMaxMessageSize = 5120 // 5KB
 )
@@ -118,11 +118,10 @@ func (s *MessageWebsocketServer) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	s.clients[conn] = c
-	s.wg.Add(2)
 	s.mu.Unlock()
 
-	go s.readPump(c)
-	go s.writePump(c)
+	s.wg.Go(func() { s.readPump(c) })
+	s.wg.Go(func() { s.writePump(c) })
 }
 
 func (s *MessageWebsocketServer) Close() error {
@@ -162,7 +161,6 @@ func (s *MessageWebsocketServer) readPump(c *wsClient) {
 		c.cancel()
 		s.removeClient(c.conn)
 		_ = c.conn.Close()
-		s.wg.Done()
 	}()
 
 	c.conn.SetReadLimit(defaultMaxMessageSize)
@@ -224,7 +222,6 @@ func (s *MessageWebsocketServer) writePump(c *wsClient) {
 	defer func() {
 		ticker.Stop()
 		_ = c.conn.Close()
-		s.wg.Done()
 	}()
 
 	for {

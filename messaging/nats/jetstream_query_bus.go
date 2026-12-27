@@ -35,5 +35,5 @@ func (p JetStreamQueryBus) Subscribe(ctx context.Context, h messaging.MessageHan
 		}
 		return h.Handle(ctx, query)
 	})
-	return p.JetStreamMessageBus.SubscribeWithReply(ctx, wrappedHandler)
+	return p.SubscribeWithReply(ctx, wrappedHandler)
 }

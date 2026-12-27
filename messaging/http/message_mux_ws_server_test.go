@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/xfrr/go-cqrsify/messaging"
@@ -122,14 +123,18 @@ func TestMessageWebsocketServer_ConcurrentClientsAndClose(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			conn, resp, dialErr := dialer.Dial("ws://127.0.0.1/", nil)
-			require.NoError(t, dialErr)
+			if !assert.NoError(t, dialErr) {
+				return
+			}
 			if resp != nil {
 				_ = resp.Body.Close()
 			}
 			defer conn.Close()
 
 			writeErr := conn.WriteMessage(websocket.TextMessage, []byte(`{"data":{"type":"ping","attributes":{}}}`))
-			require.NoError(t, writeErr)
+			if !assert.NoError(t, writeErr) {
+				return
+			}
 
 			select {
 			case <-done:

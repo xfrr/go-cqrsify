@@ -35,7 +35,7 @@ func (p PubSubCommandBus) Dispatch(ctx context.Context, commands ...messaging.Co
 }
 
 func (p PubSubCommandBus) DispatchRequest(ctx context.Context, command messaging.Command) (messaging.Message, error) {
-	reply, err := p.PubSubMessageBus.PublishRequest(ctx, command)
+	reply, err := p.PublishRequest(ctx, command)
 	if err != nil {
 		return nil, err
 	}

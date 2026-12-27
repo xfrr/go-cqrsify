@@ -87,6 +87,29 @@ func NewInMemoryMessageBus(optFns ...MessageBusOption) *InMemoryMessageBus {
 }
 
 func (b *InMemoryMessageBus) Publish(ctx context.Context, msgs ...Message) error {
+	if err := validatePublishMessages(msgs); err != nil {
+		return err
+	}
+
+	snap, err := b.snapshotHandlersAndEnter(msgs)
+	if err != nil {
+		return err
+	}
+	defer b.pubWg.Done()
+
+	for _, msg := range msgs {
+		handlers := snap[msg.MessageType()]
+		if len(handlers) == 0 {
+			return NoHandlersForMessageError{MessageType: msg.MessageType()}
+		}
+		if deliverErr := b.deliverToHandlers(ctx, msg, handlers); deliverErr != nil {
+			return deliverErr
+		}
+	}
+	return nil
+}
+
+func validatePublishMessages(msgs []Message) error {
 	if len(msgs) == 0 {
 		return errors.New("no messages to publish")
 	}
@@ -95,15 +118,20 @@ func (b *InMemoryMessageBus) Publish(ctx context.Context, msgs ...Message) error
 			return errors.New("message cannot be nil")
 		}
 	}
+	return nil
+}
 
+func (b *InMemoryMessageBus) snapshotHandlersAndEnter(msgs []Message) (map[string][]MessageHandler[Message], error) {
 	// Snapshot handlers for the published message types under RLock and track in-flight
 	// publishes via pubWg so Close() waits for all enqueues before closing b.queue.
 	b.mu.RLock()
+	defer b.mu.RUnlock()
+
 	if b.closed {
-		b.mu.RUnlock()
-		return ErrPublishOnClosedBus
+		return nil, ErrPublishOnClosedBus
 	}
 	b.pubWg.Add(1)
+
 	snap := make(map[string][]MessageHandler[Message], len(msgs))
 	wildcardEntries := b.handlers[wildcardSubject]
 	for _, msg := range msgs {
@@ -125,24 +153,19 @@ func (b *InMemoryMessageBus) Publish(ctx context.Context, msgs ...Message) error
 		}
 		snap[mt] = cp
 	}
-	b.mu.RUnlock()
-	defer b.pubWg.Done()
+	return snap, nil
+}
 
-	for _, msg := range msgs {
-		handlers := snap[msg.MessageType()]
-		if len(handlers) == 0 {
-			return NoHandlersForMessageError{MessageType: msg.MessageType()}
-		}
-		for _, h := range handlers {
-			if b.queue == nil {
-				if err := b.deliverSync(ctx, h, msg); err != nil {
-					return err
-				}
-				continue
-			}
-			if err := b.enqueue(ctx, h, msg); err != nil {
+func (b *InMemoryMessageBus) deliverToHandlers(ctx context.Context, msg Message, handlers []MessageHandler[Message]) error {
+	for _, h := range handlers {
+		if b.queue == nil {
+			if err := b.deliverSync(ctx, h, msg); err != nil {
 				return err
 			}
+			continue
+		}
+		if err := b.enqueue(ctx, h, msg); err != nil {
+			return err
 		}
 	}
 	return nil

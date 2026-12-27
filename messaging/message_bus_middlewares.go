@@ -50,26 +50,30 @@ func RetryBackoffMiddleware(attempts int, initialDelay time.Duration) MessageHan
 			delay := initialDelay
 			for i := range maxAttempts {
 				err = next.Handle(ctx, msg)
-				if err == nil {
-					return nil
+				if err == nil || i == maxAttempts-1 {
+					return err
 				}
-				if i == maxAttempts-1 {
-					break
+				if waitErr := waitWithContext(ctx, delay); waitErr != nil {
+					return waitErr
 				}
-				if delay > 0 {
-					timer := time.NewTimer(delay)
-					select {
-					case <-ctx.Done():
-						timer.Stop()
-						return ctx.Err()
-					case <-timer.C:
-					}
-					delay *= 2
-				} else if ctx.Err() != nil {
-					return ctx.Err()
-				}
+				delay *= 2
 			}
 			return err
 		})
+	}
+}
+
+func waitWithContext(ctx context.Context, delay time.Duration) error {
+	if delay <= 0 {
+		return ctx.Err()
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
 	}
 }

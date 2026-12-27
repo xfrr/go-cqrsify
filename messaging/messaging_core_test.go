@@ -105,7 +105,9 @@ func TestRoutersAndSubscribeHelpers(t *testing.T) {
 	))
 	rep, err := cmdReplyRouter.Handle(t.Context(), testCmd{BaseCommand: messaging.NewBaseCommand("cmd.r"), Value: "hi"})
 	require.NoError(t, err)
-	require.Equal(t, "replied:hi", rep.(testReply).Result)
+	gotCmdReply, ok := rep.(testReply)
+	require.True(t, ok)
+	require.Equal(t, "replied:hi", gotCmdReply.Result)
 
 	// Event router + RegisterEventHandlerTypedRouter
 	evtRouter := messaging.NewEventHandlerTypedRouter()
@@ -170,7 +172,9 @@ func TestRoutersAndSubscribeHelpers(t *testing.T) {
 	require.NoError(t, err)
 	rMsg, err := msgBus.PublishRequest(t.Context(), testQry{BaseQuery: messaging.NewBaseQuery("msg.h"), Filter: "active"})
 	require.NoError(t, err)
-	require.Equal(t, "active", rMsg.(testReply).Result)
+	gotMsgReply, ok := rMsg.(testReply)
+	require.True(t, ok)
+	require.Equal(t, "active", gotMsgReply.Result)
 	require.NoError(t, unsubMsgRep())
 	require.NoError(t, msgBus.Close())
 }

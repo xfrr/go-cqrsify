@@ -83,10 +83,10 @@ func TestConsumerMiddlewareWrappingOrder(t *testing.T) {
 			return next.Handle(ctx, msg)
 		})
 	})
-	if err := psConsumer.wrap(messaging.MessageHandlerFn[messaging.Message](func(_ context.Context, _ messaging.Message) error {
+	if wrapErr := psConsumer.wrap(messaging.MessageHandlerFn[messaging.Message](func(_ context.Context, _ messaging.Message) error {
 		return nil
-	})).Handle(t.Context(), messaging.NewMessage("evt")); err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	})).Handle(t.Context(), messaging.NewMessage("evt")); wrapErr != nil {
+		t.Fatalf("unexpected error: %v", wrapErr)
 	}
 	if !called {
 		t.Fatal("expected PubSubMessageConsumer middleware to be called")

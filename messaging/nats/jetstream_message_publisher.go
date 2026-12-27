@@ -11,6 +11,11 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 )
 
+const (
+	defaultReplyConsumerMaxDeliver     = 5
+	defaultReplyConsumerCleanupTimeout = 5 * time.Second
+)
+
 var _ messaging.MessagePublisher = (*JetStreamMessagePublisher)(nil)
 
 // JetStreamMessagePublisher is a publisher that uses NATS JetStream.
@@ -133,30 +138,20 @@ func (p *JetStreamMessagePublisher) PublishRequest(ctx context.Context, msg mess
 		return nil, fmt.Errorf("failed to publish request message: %w", err)
 	}
 
-	maxWait := p.cfg.MaxReplyWait
-	if maxWait <= 0 {
-		maxWait = defaultMaxReplyWait
-	}
-	if deadline, ok := ctx.Deadline(); ok {
-		remaining := time.Until(deadline)
-		if remaining <= 0 {
-			return nil, ctx.Err()
-		}
-		if remaining < maxWait {
-			maxWait = remaining
-		}
+	maxWait, err := p.resolveMaxReplyWait(ctx)
+	if err != nil {
+		return nil, err
 	}
 
 	consumerName := consumerNameFromMessageType(msg.MessageType()) + fmt.Sprintf("_reply_%d", pubAck.Sequence)
-	// Create a temporary consumer to receive the reply with an InactiveThreshold safety net.
 	consumerCfg := jetstream.ConsumerConfig{
 		Name:              consumerName,
 		DeliverPolicy:     jetstream.DeliverAllPolicy,
 		AckPolicy:         jetstream.AckExplicitPolicy,
-		MaxDeliver:        5,
+		MaxDeliver:        defaultReplyConsumerMaxDeliver,
 		FilterSubject:     replySubject,
-		InactiveThreshold: maxWait + 5*time.Second,
-		BackOff:           []time.Duration{time.Second, 2 * time.Second, 5 * time.Second},
+		InactiveThreshold: maxWait + defaultReplyConsumerCleanupTimeout,
+		BackOff:           []time.Duration{time.Second, 2 * time.Second, defaultReplyConsumerCleanupTimeout},
 	}
 
 	consumer, err := p.js.CreateConsumer(ctx, p.streamName, consumerCfg)
@@ -164,12 +159,37 @@ func (p *JetStreamMessagePublisher) PublishRequest(ctx context.Context, msg mess
 		return nil, fmt.Errorf("failed to create consumer for reply: %w", err)
 	}
 	defer func() {
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultReplyConsumerCleanupTimeout)
 		defer cancel()
 		_ = p.js.DeleteConsumer(cleanupCtx, p.streamName, consumerName)
 	}()
 
-	// Receive the reply message while respecting ctx cancellation.
+	replyMsg, err := awaitReplyMessage(ctx, consumer, maxWait)
+	if err != nil {
+		return nil, err
+	}
+
+	return p.decodeReplyMessage(replyMsg)
+}
+
+func (p *JetStreamMessagePublisher) resolveMaxReplyWait(ctx context.Context) (time.Duration, error) {
+	maxWait := p.cfg.MaxReplyWait
+	if maxWait <= 0 {
+		maxWait = defaultMaxReplyWait
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return 0, ctx.Err()
+		}
+		if remaining < maxWait {
+			maxWait = remaining
+		}
+	}
+	return maxWait, nil
+}
+
+func awaitReplyMessage(ctx context.Context, consumer jetstream.Consumer, maxWait time.Duration) (jetstream.Msg, error) {
 	type nextResult struct {
 		msg jetstream.Msg
 		err error
@@ -180,7 +200,6 @@ func (p *JetStreamMessagePublisher) PublishRequest(ctx context.Context, msg mess
 		resCh <- nextResult{msg: m, err: nextErr}
 	}()
 
-	var replyMsg jetstream.Msg
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -188,9 +207,11 @@ func (p *JetStreamMessagePublisher) PublishRequest(ctx context.Context, msg mess
 		if res.err != nil {
 			return nil, fmt.Errorf("failed to receive reply message: %w", res.err)
 		}
-		replyMsg = res.msg
+		return res.msg, nil
 	}
+}
 
+func (p *JetStreamMessagePublisher) decodeReplyMessage(replyMsg jetstream.Msg) (messaging.Message, error) {
 	// Propagate remote handler error if present.
 	if errMsg := replyMsg.Headers().Get(replyErrorHeaderKey); errMsg != "" {
 		_ = replyMsg.Ack()

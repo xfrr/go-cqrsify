@@ -59,7 +59,8 @@ performance and scale requirements as acceptance criteria.
 ## coding.principles
 
 Apply KISS, YAGNI, DRY, SOLID and separation of concerns pragmatically. Favor
-composition over inheritance and predictable behavior. Explain consequential exceptions.
+composition over inheritance and predictable behavior. Explain consequential
+exceptions.
 
 ## coding.extensions
 
