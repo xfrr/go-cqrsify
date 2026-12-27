@@ -1,0 +1,9 @@
+---
+description: Go dependency selection
+globs: "**/*.go,**/go.mod,**/go.work"
+alwaysApply: false
+---
+
+For Go dependency decisions, consult .agents/skills/harness-go/SKILL.md.
+
+<!-- harness:generated d6b2a6d5276f3946b893a925333b8a70f086042fcf14731eaa4977d4de916fe1 -->
