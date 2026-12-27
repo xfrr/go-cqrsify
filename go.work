@@ -4,7 +4,9 @@ use (
 	.
 	./examples
 	./messaging/http
+	./messaging/http/gin
 	./messaging/nats
+	./messaging/otel
 	./saga/otel
 	./saga/postgres
 	./uow/postgres
