@@ -1,33 +1,29 @@
 # Usage
 
-This section explains how to use go-cqrsify in your application. You can find examples of how to use the library in the [examples](https://github.com/xfrr/go-cqrsify/tree/main/examples).
+This guide introduces the main modules of `go-cqrsify`. Complete runnable programs are available in the [examples](https://github.com/xfrr/go-cqrsify/tree/main/examples) directory.
 
 ## Domain
 
-### Aggregate
+Read the full [Domain Package Guide](domain.md) for API details, error handling, and patterns covering:
 
-Check the [aggregate example](https://github.com/xfrr/go-cqrsify/tree/main/examples/aggregate).
+- [Aggregates & Event Sourcing](domain.md#aggregates--event-sourcing) — see [examples/aggregate](https://github.com/xfrr/go-cqrsify/tree/main/examples/aggregate)
+- [Repositories & Search Criteria](domain.md#repositories--search-criteria)
+- [In-Memory Repositories](domain.md#in-memory-repositories)
+- [Policies](domain.md#policies) — see [examples/policy](https://github.com/xfrr/go-cqrsify/tree/main/examples/policy)
+- [Value Objects](domain.md#value-objects)
 
-### Event
+## Messaging (CQRS & Event-Driven)
 
-Check the [event example](https://github.com/xfrr/go-cqrsify/tree/main/examples/event).
+- **Commands:** Check [examples/command](https://github.com/xfrr/go-cqrsify/tree/main/examples/command) and [examples/command-http-server](https://github.com/xfrr/go-cqrsify/tree/main/examples/command-http-server).
+- **Queries:** Check [examples/query](https://github.com/xfrr/go-cqrsify/tree/main/examples/query) and [examples/query-http-server](https://github.com/xfrr/go-cqrsify/tree/main/examples/query-http-server).
+- **Events:** Check [examples/event](https://github.com/xfrr/go-cqrsify/tree/main/examples/event).
+- **NATS (Pub/Sub & JetStream):** Check [examples/nats](https://github.com/xfrr/go-cqrsify/tree/main/examples/nats).
 
-### Policy
+## Orchestration & Persistence
 
-Check the [policy example](https://github.com/xfrr/go-cqrsify/tree/main/examples/policy).
+- **Sagas:** Check [examples/saga](https://github.com/xfrr/go-cqrsify/tree/main/examples/saga).
+- **Unit of Work (UoW):** Check [examples/uow](https://github.com/xfrr/go-cqrsify/tree/main/examples/uow).
 
-## Application
+## Utilities
 
-### Command
-
-Check the [command example](https://github.com/xfrr/go-cqrsify/tree/main/examples/command).
-
-### Query
-
-Check the [query example](https://github.com/xfrr/go-cqrsify/tree/main/examples/query).
-
-## Utils
-
-### Retry Backoff
-
-Check the [retry backoff example](https://github.com/xfrr/go-cqrsify/tree/main/examples/retry-backoff).
+- **Retry Backoff:** Check [examples/retry-backoff](https://github.com/xfrr/go-cqrsify/tree/main/examples/retry-backoff) and [pkg/retry/README.md](https://github.com/xfrr/go-cqrsify/blob/main/pkg/retry/README.md).

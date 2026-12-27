@@ -101,7 +101,7 @@ func makeAggregate(id string, name string) *CustomAggregate {
 	)
 
 	// apply the event to the aggregate
-	domain.NextEvent(
+	if err := domain.NextEvent(
 		customAggregate,
 		CustomAggregateStatusChangedEvent{
 			BaseEvent: domain.NewEvent(
@@ -109,7 +109,9 @@ func makeAggregate(id string, name string) *CustomAggregate {
 				domain.CreateEventAggregateRef(customAggregate)),
 			Previous: "",
 			New:      customAggregate.Status,
-		})
+		}); err != nil {
+		panic(err)
+	}
 
 	// commit the event
 	customAggregate.CommitEvents()
@@ -118,7 +120,9 @@ func makeAggregate(id string, name string) *CustomAggregate {
 
 func eventStatus(customAggregate *CustomAggregate, status string) {
 	// apply the event to the aggregate
-	customAggregate.EventStatus(status)
+	if err := customAggregate.EventStatus(status); err != nil {
+		panic(err)
+	}
 
 	// commit the event
 	customAggregate.CommitEvents()
