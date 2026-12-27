@@ -80,20 +80,22 @@ func (s *Store) Create(ctx context.Context, inst *saga.Instance) error {
 
 	query := fmt.Sprintf(`
 INSERT INTO %s (
-	id, name, status, current_step, revision, failure_reason,
-	input, steps, metadata, created_at, updated_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+	id, name, definition_version, status, current_step, revision, failure_reason,
+	input, state, steps, metadata, created_at, updated_at
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 ON CONFLICT (id) DO NOTHING
 `, s.table)
 
 	res, err := s.db.ExecContext(ctx, query,
 		inst.ID,
 		inst.Name,
+		inst.DefinitionVersion,
 		string(inst.Status),
 		inst.Current,
 		inst.Revision,
 		inst.FailureReason,
 		inputJSON,
+		stateBytes(inst.State),
 		stepsJSON,
 		metaJSON,
 		inst.CreatedAt,
@@ -115,8 +117,8 @@ ON CONFLICT (id) DO NOTHING
 
 func (s *Store) Load(ctx context.Context, id string) (*saga.Instance, error) {
 	query := fmt.Sprintf(`
-SELECT id, name, status, current_step, revision, failure_reason,
-       input, steps, metadata, created_at, updated_at
+SELECT id, name, definition_version, status, current_step, revision, failure_reason,
+       input, state, steps, metadata, created_at, updated_at
 FROM %s
 WHERE id = $1
 `, s.table)
@@ -149,10 +151,11 @@ SET status = $2,
     revision = revision + 1,
     failure_reason = $4,
     input = $5,
-    steps = $6,
-    metadata = $7,
-    updated_at = $8
-WHERE id = $1 AND revision = $9
+    state = $6,
+    steps = $7,
+    metadata = $8,
+    updated_at = $9
+WHERE id = $1 AND revision = $10
 `, s.table)
 
 	res, err := s.db.ExecContext(ctx, query,
@@ -161,6 +164,7 @@ WHERE id = $1 AND revision = $9
 		inst.Current,
 		inst.FailureReason,
 		inputJSON,
+		stateBytes(inst.State),
 		stepsJSON,
 		metaJSON,
 		inst.UpdatedAt,
@@ -217,7 +221,7 @@ func (s *Store) List(ctx context.Context, filter saga.ListFilter) ([]*saga.Insta
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, `SELECT id, name, status, current_step, revision, failure_reason, input, steps, metadata, created_at, updated_at FROM %s`, s.table)
+	fmt.Fprintf(&b, `SELECT id, name, definition_version, status, current_step, revision, failure_reason, input, state, steps, metadata, created_at, updated_at FROM %s`, s.table)
 	if len(clauses) > 0 {
 		b.WriteString(" WHERE ")
 		b.WriteString(strings.Join(clauses, " AND "))
@@ -261,7 +265,7 @@ func (s *Store) FindRecoverable(ctx context.Context, name string, staleBefore ti
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, `SELECT id, name, status, current_step, revision, failure_reason, input, steps, metadata, created_at, updated_at FROM %s WHERE %s ORDER BY updated_at ASC, id ASC`,
+	fmt.Fprintf(&b, `SELECT id, name, definition_version, status, current_step, revision, failure_reason, input, state, steps, metadata, created_at, updated_at FROM %s WHERE %s ORDER BY updated_at ASC, id ASC`,
 		s.table, strings.Join(clauses, " AND "))
 	if limit > 0 {
 		fmt.Fprintf(&b, " LIMIT $%d", argIdx)
@@ -301,21 +305,24 @@ type rowScanner interface {
 
 func scanInstance(scanner rowScanner) (*saga.Instance, error) {
 	var (
-		inst       saga.Instance
-		statusStr  string
-		inputRaw   []byte
-		stepsRaw   []byte
-		metaRaw    []byte
+		inst      saga.Instance
+		statusStr string
+		inputRaw  []byte
+		stateRaw  []byte
+		stepsRaw  []byte
+		metaRaw   []byte
 	)
 
 	if err := scanner.Scan(
 		&inst.ID,
 		&inst.Name,
+		&inst.DefinitionVersion,
 		&statusStr,
 		&inst.Current,
 		&inst.Revision,
 		&inst.FailureReason,
 		&inputRaw,
+		&stateRaw,
 		&stepsRaw,
 		&metaRaw,
 		&inst.CreatedAt,
@@ -331,6 +338,9 @@ func scanInstance(scanner rowScanner) (*saga.Instance, error) {
 			return nil, fmt.Errorf("unmarshal input: %w", err)
 		}
 	}
+	if len(stateRaw) > 0 && string(stateRaw) != "null" {
+		inst.State = append(json.RawMessage(nil), stateRaw...)
+	}
 	if len(stepsRaw) > 0 && string(stepsRaw) != "null" {
 		if err := json.Unmarshal(stepsRaw, &inst.Steps); err != nil {
 			return nil, fmt.Errorf("unmarshal steps: %w", err)
@@ -343,6 +353,13 @@ func scanInstance(scanner rowScanner) (*saga.Instance, error) {
 	}
 
 	return &inst, nil
+}
+
+func stateBytes(raw json.RawMessage) any {
+	if len(raw) == 0 {
+		return nil
+	}
+	return []byte(raw)
 }
 
 func marshalInstancePayloads(inst *saga.Instance) ([]byte, []byte, []byte, error) {

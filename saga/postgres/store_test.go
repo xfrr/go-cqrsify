@@ -26,17 +26,19 @@ type fakePGState struct {
 }
 
 type fakeInstanceRow struct {
-	id            string
-	name          string
-	status        string
-	currentStep   int64
-	revision      int64
-	failureReason string
-	input         []byte
-	steps         []byte
-	metadata      []byte
-	createdAt     time.Time
-	updatedAt     time.Time
+	id                string
+	name              string
+	definitionVersion int64
+	status            string
+	currentStep       int64
+	revision          int64
+	failureReason     string
+	input             []byte
+	state             []byte
+	steps             []byte
+	metadata          []byte
+	createdAt         time.Time
+	updatedAt         time.Time
 }
 
 type fakeLockRow struct {
@@ -100,36 +102,47 @@ func (c *fakePGConn) ExecContext(_ context.Context, query string, args []driver.
 		if _, exists := c.state.instances[id]; exists {
 			return driver.RowsAffected(0), nil
 		}
+		var stateBytes []byte
+		if args[8].Value != nil {
+			stateBytes = cloneBytes(args[8].Value.([]byte))
+		}
 		c.state.instances[id] = &fakeInstanceRow{
-			id:            id,
-			name:          args[1].Value.(string),
-			status:        args[2].Value.(string),
-			currentStep:   args[3].Value.(int64),
-			revision:      args[4].Value.(int64),
-			failureReason: args[5].Value.(string),
-			input:         cloneBytes(args[6].Value.([]byte)),
-			steps:         cloneBytes(args[7].Value.([]byte)),
-			metadata:      cloneBytes(args[8].Value.([]byte)),
-			createdAt:     args[9].Value.(time.Time),
-			updatedAt:     args[10].Value.(time.Time),
+			id:                id,
+			name:              args[1].Value.(string),
+			definitionVersion: args[2].Value.(int64),
+			status:            args[3].Value.(string),
+			currentStep:       args[4].Value.(int64),
+			revision:          args[5].Value.(int64),
+			failureReason:     args[6].Value.(string),
+			input:             cloneBytes(args[7].Value.([]byte)),
+			state:             stateBytes,
+			steps:             cloneBytes(args[9].Value.([]byte)),
+			metadata:          cloneBytes(args[10].Value.([]byte)),
+			createdAt:         args[11].Value.(time.Time),
+			updatedAt:         args[12].Value.(time.Time),
 		}
 		return driver.RowsAffected(1), nil
 
 	case strings.HasPrefix(q, "UPDATE") && strings.Contains(q, "revision = revision + 1"):
 		id := args[0].Value.(string)
-		expectedRev := args[8].Value.(int64)
+		expectedRev := args[9].Value.(int64)
 		row, ok := c.state.instances[id]
 		if !ok || row.revision != expectedRev {
 			return driver.RowsAffected(0), nil
+		}
+		var stateBytes []byte
+		if args[5].Value != nil {
+			stateBytes = cloneBytes(args[5].Value.([]byte))
 		}
 		row.status = args[1].Value.(string)
 		row.currentStep = args[2].Value.(int64)
 		row.revision++
 		row.failureReason = args[3].Value.(string)
 		row.input = cloneBytes(args[4].Value.([]byte))
-		row.steps = cloneBytes(args[5].Value.([]byte))
-		row.metadata = cloneBytes(args[6].Value.([]byte))
-		row.updatedAt = args[7].Value.(time.Time)
+		row.state = stateBytes
+		row.steps = cloneBytes(args[6].Value.([]byte))
+		row.metadata = cloneBytes(args[7].Value.([]byte))
+		row.updatedAt = args[8].Value.(time.Time)
 		return driver.RowsAffected(1), nil
 
 	case strings.HasPrefix(q, "INSERT INTO") && strings.Contains(q, "ON CONFLICT (lock_key) DO UPDATE"):
@@ -277,14 +290,14 @@ func (c *fakePGConn) QueryContext(_ context.Context, query string, args []driver
 }
 
 var instanceCols = []string{
-	"id", "name", "status", "current_step", "revision", "failure_reason",
-	"input", "steps", "metadata", "created_at", "updated_at",
+	"id", "name", "definition_version", "status", "current_step", "revision", "failure_reason",
+	"input", "state", "steps", "metadata", "created_at", "updated_at",
 }
 
 func instanceRowValues(r *fakeInstanceRow) []driver.Value {
 	return []driver.Value{
-		r.id, r.name, r.status, r.currentStep, r.revision, r.failureReason,
-		cloneBytes(r.input), cloneBytes(r.steps), cloneBytes(r.metadata),
+		r.id, r.name, r.definitionVersion, r.status, r.currentStep, r.revision, r.failureReason,
+		cloneBytes(r.input), cloneBytes(r.state), cloneBytes(r.steps), cloneBytes(r.metadata),
 		r.createdAt, r.updatedAt,
 	}
 }
@@ -331,13 +344,15 @@ func TestPostgresStore_CRUDOptimisticLockAndQueries(t *testing.T) {
 
 	now := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
 	inst := &saga.Instance{
-		ID:        "saga-1",
-		Name:      "checkout",
-		Status:    saga.StatusPending,
-		Input:     map[string]any{"orderId": "o-1"},
-		Metadata:  map[string]string{"tenant": "acme"},
-		CreatedAt: now,
-		UpdatedAt: now,
+		ID:                "saga-1",
+		Name:              "checkout",
+		DefinitionVersion: 2,
+		Status:            saga.StatusPending,
+		Input:             map[string]any{"orderId": "o-1"},
+		State:             []byte(`{"amount":2599}`),
+		Metadata:          map[string]string{"tenant": "acme"},
+		CreatedAt:         now,
+		UpdatedAt:         now,
 		Steps: []saga.StepState{
 			{Index: 0, Name: "reserve", Status: saga.StatusPending, Data: map[string]any{"k": "v"}},
 		},
@@ -354,7 +369,7 @@ func TestPostgresStore_CRUDOptimisticLockAndQueries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load failed: %v", err)
 	}
-	if loaded.Name != "checkout" || loaded.Metadata["tenant"] != "acme" || len(loaded.Steps) != 1 {
+	if loaded.Name != "checkout" || loaded.DefinitionVersion != 2 || string(loaded.State) != `{"amount":2599}` || loaded.Metadata["tenant"] != "acme" || len(loaded.Steps) != 1 {
 		t.Fatalf("unexpected loaded instance: %+v", loaded)
 	}
 
