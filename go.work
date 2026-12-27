@@ -5,6 +5,7 @@ use (
 	./examples
 	./messaging/http
 	./messaging/nats
+	./saga/otel
 	./saga/postgres
 	./uow/postgres
 )

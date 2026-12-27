@@ -1,0 +1,10 @@
+module github.com/xfrr/go-cqrsify/saga/otel
+
+go 1.27
+
+require (
+	github.com/xfrr/go-cqrsify v0.10.0
+	go.opentelemetry.io/otel v1.44.0
+	go.opentelemetry.io/otel/metric v1.44.0
+	go.opentelemetry.io/otel/trace v1.44.0
+)
