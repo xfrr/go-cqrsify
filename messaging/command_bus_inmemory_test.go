@@ -14,7 +14,7 @@ func TestInMemoryCommandBus_Subscribe_ThenHandleSync(t *testing.T) {
 	t.Parallel()
 
 	const subject = "command.sync.subject"
-	bus := messaging.NewInMemoryCommandBus(messaging.ConfigureInMemoryMessageBusSubjects(subject))
+	bus := messaging.NewInMemoryCommandBus(messaging.WithSubjects(subject))
 	cmd := messaging.NewBaseCommand(subject)
 
 	seen := make(chan messaging.Command, 1)

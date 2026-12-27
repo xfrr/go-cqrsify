@@ -24,7 +24,7 @@ func CreateBaseQueryFromSingleDocument[A any](queryType string, sd apix.SingleDo
 
 	return messaging.NewBaseQuery(
 		queryType,
-		messaging.WithQueryID(sd.Data.ID),
+		messaging.WithID(sd.Data.ID),
 		messaging.WithMetadata(metadata),
 		messaging.WithSchema(schema),
 		messaging.WithSource(source),

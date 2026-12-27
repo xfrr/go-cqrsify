@@ -14,7 +14,7 @@ func TestInMemoryQueryBus_Subscribe_ThenHandleSync(t *testing.T) {
 	t.Parallel()
 
 	const subject = "query.sync.topic"
-	bus := messaging.NewInMemoryQueryBus(messaging.ConfigureInMemoryMessageBusSubjects(subject))
+	bus := messaging.NewInMemoryQueryBus(messaging.WithSubjects(subject))
 	queryReplyMsg := messaging.NewMessage(subject + ".reply")
 
 	seen := make(chan messaging.Query, 1)

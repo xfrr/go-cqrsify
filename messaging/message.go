@@ -1,6 +1,11 @@
 package messaging
 
-import "time"
+import (
+	"maps"
+	"time"
+
+	"github.com/gofrs/uuid/v5"
+)
 
 var _ Message = (*BaseMessage)(nil)
 
@@ -63,19 +68,23 @@ func (b BaseMessage) MessageType() string                { return b._type }
 func (b BaseMessage) MessageSchemaURI() string           { return b.schema }
 func (b BaseMessage) MessageSource() string              { return b.source }
 func (b BaseMessage) MessageTimestamp() time.Time        { return b.timestamp }
-func (b BaseMessage) MessageMetadata() map[string]string { return b.metadata }
+func (b BaseMessage) MessageMetadata() map[string]string { return maps.Clone(b.metadata) }
 
+// NewMessage creates a new BaseMessage with the given type.
+// If no ID is supplied via WithID, a UUIDv7 identifier is generated automatically.
 func NewMessage(msgType string, modifiers ...BaseMessageModifier) BaseMessage {
 	b := BaseMessage{
 		_type:     msgType,
-		id:        "",
-		schema:    "",
-		source:    "",
 		timestamp: time.Now().UTC(),
 		metadata:  map[string]string{},
 	}
 	for _, o := range modifiers {
 		o(&b)
+	}
+	if b.id == "" {
+		if id, err := uuid.NewV7(); err == nil {
+			b.id = id.String()
+		}
 	}
 	return b
 }

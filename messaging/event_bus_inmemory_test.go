@@ -14,7 +14,7 @@ func TestInMemoryEventBus_Subscribe_ThenHandleSync(t *testing.T) {
 	t.Parallel()
 
 	const subject = "event.sync.subject"
-	bus := messaging.NewInMemoryEventBus(messaging.ConfigureInMemoryMessageBusSubjects(subject))
+	bus := messaging.NewInMemoryEventBus(messaging.WithSubjects(subject))
 	evt := messaging.NewBaseEvent(subject)
 
 	seen := make(chan messaging.Event, 1)

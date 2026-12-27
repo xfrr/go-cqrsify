@@ -1,6 +1,9 @@
 package messaging
 
-import "time"
+import (
+	"maps"
+	"time"
+)
 
 // BaseMessageModifier is a functional option for creating new messages.
 type BaseMessageModifier func(*BaseMessage)
@@ -19,10 +22,14 @@ func WithID(id string) BaseMessageModifier {
 	}
 }
 
-// WithMetadata sets the metadata for the message.
+// WithMetadata sets a defensive copy of the metadata map for the message.
 func WithMetadata(metadata map[string]string) BaseMessageModifier {
 	return func(b *BaseMessage) {
-		b.metadata = metadata
+		if metadata == nil {
+			b.metadata = map[string]string{}
+			return
+		}
+		b.metadata = maps.Clone(metadata)
 	}
 }
 

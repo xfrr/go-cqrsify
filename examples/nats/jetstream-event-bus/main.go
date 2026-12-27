@@ -63,7 +63,7 @@ func main() {
 	defer closeEventBus()
 
 	// Subscribe to messages of type "OrderCreated"
-	unsub, err := messaging.SubscribeEvent(
+	unsub, err := messaging.RegisterEventHandler(
 		ctx,
 		eventBus,
 		messaging.MessageHandlerFn[OrderCreatedEvent](func(ctx context.Context, event OrderCreatedEvent) error {

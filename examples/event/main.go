@@ -70,8 +70,8 @@ func main() {
 	wg.Add(2) // We plan to publish 2 events.
 
 	// Create an in-memory event bus and subscribe a handler to it.
-	bus := messaging.NewInMemoryEventBus(messaging.ConfigureInMemoryMessageBusSubjects("com.org.speech_printed.v1"))
-	unsub, err := messaging.SubscribeEvent(
+	bus := messaging.NewInMemoryEventBus(messaging.WithSubjects("com.org.speech_printed.v1"))
+	unsub, err := messaging.RegisterEventHandler(
 		rootCtx,
 		bus,
 		SpeechPrintedEventHandler{wg: wg},

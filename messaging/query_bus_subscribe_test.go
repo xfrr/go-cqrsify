@@ -15,7 +15,7 @@ func TestSubscribeQuery_Success(t *testing.T) {
 	var calls int
 
 	queryBus := messaging.NewInMemoryQueryBus(
-		messaging.ConfigureInMemoryMessageBusSubjects("test.query", "test.reply"),
+		messaging.WithSubjects("test.query", "test.reply"),
 	)
 
 	handler := messaging.MessageHandlerWithReplyFn[messaging.Query, messaging.QueryReply](func(_ context.Context, query messaging.Query) (messaging.QueryReply, error) {

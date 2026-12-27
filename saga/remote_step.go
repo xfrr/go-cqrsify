@@ -109,7 +109,7 @@ func MessagingRemoteAction(bus messaging.CommandBusReplier, subj RemoteSubjects)
 		requestCtx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
 
-		resp, err := messaging.Request[RemoteResult](requestCtx, bus, cmd)
+		resp, err := messaging.DispatchCommandRequest[RemoteResult](requestCtx, bus, cmd)
 		if err != nil {
 			return fmt.Errorf("remote action request failed: %w", err)
 		}
@@ -150,7 +150,7 @@ func MessagingRemoteCompensation(bus messaging.CommandBusReplier, subj RemoteSub
 		requestCtx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
 
-		resp, err := messaging.Request[RemoteResult](requestCtx, bus, cmd)
+		resp, err := messaging.DispatchCommandRequest[RemoteResult](requestCtx, bus, cmd)
 		if err != nil {
 			return fmt.Errorf("remote compensation request failed: %w", err)
 		}

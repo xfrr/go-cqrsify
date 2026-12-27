@@ -26,7 +26,7 @@ func TestQueryHandlerTypedRouter_RegisterAndHandle(t *testing.T) {
 	)
 
 	err := messaging.RegisterQueryHandlerTypedRouter[messaging.Query, messaging.QueryReply](
-		&router.MessageHandlerWithReplyTypedRouter,
+		router,
 		queryType,
 		handler,
 	)
@@ -128,7 +128,7 @@ func TestQueryHandlerTypedRouter_TypedCasting(t *testing.T) {
 	)
 
 	err := messaging.RegisterQueryHandlerTypedRouter[customQuery, customReply](
-		&router.MessageHandlerWithReplyTypedRouter,
+		router,
 		queryType,
 		typedHandler,
 	)

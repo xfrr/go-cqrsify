@@ -5,8 +5,8 @@ import (
 	"fmt"
 )
 
-// SubscribeEvent is a shorthand for handling events.
-func SubscribeEvent[E Event](
+// RegisterEventHandler is a shorthand for handling events of a specific type.
+func RegisterEventHandler[E Event](
 	ctx context.Context,
 	consumer EventConsumer,
 	handlerFn MessageHandler[E],

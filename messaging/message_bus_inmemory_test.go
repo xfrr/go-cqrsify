@@ -34,7 +34,7 @@ func (s *InMemoryMessageBusTestSuite) TestNewMessageBus() {
 func (s *InMemoryMessageBusTestSuite) TestPublish() {
 	const subject = "test.message.type.publish"
 	bus := messaging.NewInMemoryMessageBus(
-		messaging.ConfigureInMemoryMessageBusSubjects(subject),
+		messaging.WithSubjects(subject),
 	)
 
 	msg := messaging.NewMessage(subject)
@@ -105,7 +105,7 @@ func (s *InMemoryMessageBusTestSuite) TestPublish() {
 func (s *InMemoryMessageBusTestSuite) TestPublishRequest() {
 	const subject = "test.message.type.request"
 	bus := messaging.NewInMemoryMessageBus(
-		messaging.ConfigureInMemoryMessageBusSubjects(subject),
+		messaging.WithSubjects(subject),
 	)
 
 	msg := messaging.NewMessage(subject)
@@ -156,9 +156,9 @@ func (s *InMemoryMessageBusTestSuite) TestPublishRequest() {
 func (s *InMemoryMessageBusTestSuite) TestNewMessageBus_SubscribeAndPublish_Worker_Suceeds() {
 	const subject = "test.message.type.3"
 	bus := messaging.NewInMemoryMessageBus(
-		messaging.ConfigureInMemoryMessageBusSubjects(subject),
-		messaging.ConfigureInMemoryMessageBusAsyncWorkers(2),
-		messaging.ConfigureInMemoryMessageBusQueueBufferSize(2),
+		messaging.WithSubjects(subject),
+		messaging.WithAsyncWorkers(2),
+		messaging.WithQueueSize(2),
 	)
 
 	msg1 := messaging.NewMessage(subject)
@@ -201,10 +201,10 @@ func (s *InMemoryMessageBusTestSuite) TestNewMessageBus_SubscribeAndPublish_Work
 	})
 
 	bus := messaging.NewInMemoryMessageBus(
-		messaging.ConfigureInMemoryMessageBusSubjects(subject),
-		messaging.ConfigureInMemoryMessageBusAsyncWorkers(1),
-		messaging.ConfigureInMemoryMessageBusQueueBufferSize(1),
-		messaging.ConfigureInMemoryMessageBusErrorHandler(errHandler),
+		messaging.WithSubjects(subject),
+		messaging.WithAsyncWorkers(1),
+		messaging.WithQueueSize(1),
+		messaging.WithErrorHandler(errHandler),
 	)
 
 	msg1 := messaging.NewMessage(subject)
@@ -236,9 +236,9 @@ func (s *InMemoryMessageBusTestSuite) TestAsyncPublishCloseAndUse_NoRaceOrPanic(
 	const subject = "test.message.async.race"
 
 	bus := messaging.NewInMemoryMessageBus(
-		messaging.ConfigureInMemoryMessageBusSubjects(subject),
-		messaging.ConfigureInMemoryMessageBusAsyncWorkers(4),
-		messaging.ConfigureInMemoryMessageBusQueueBufferSize(16),
+		messaging.WithSubjects(subject),
+		messaging.WithAsyncWorkers(4),
+		messaging.WithQueueSize(16),
 	)
 
 	_, err := bus.Subscribe(
@@ -271,9 +271,9 @@ func (s *InMemoryMessageBusTestSuite) TestAsyncWorkerUnsubscribeDuringClose_NoDe
 	const subject = "test.message.async.deadlock"
 
 	bus := messaging.NewInMemoryMessageBus(
-		messaging.ConfigureInMemoryMessageBusSubjects(subject),
-		messaging.ConfigureInMemoryMessageBusAsyncWorkers(1),
-		messaging.ConfigureInMemoryMessageBusQueueBufferSize(4),
+		messaging.WithSubjects(subject),
+		messaging.WithAsyncWorkers(1),
+		messaging.WithQueueSize(4),
 	)
 
 	started := make(chan struct{})
@@ -305,7 +305,7 @@ func (s *InMemoryMessageBusTestSuite) TestAsyncWorkerUnsubscribeDuringClose_NoDe
 
 func (s *InMemoryMessageBusTestSuite) TestSubscribeWithReply_AtomicOnDuplicate() {
 	bus := messaging.NewInMemoryMessageBus(
-		messaging.ConfigureInMemoryMessageBusSubjects("subj.a", "subj.b"),
+		messaging.WithSubjects("subj.a", "subj.b"),
 	)
 
 	unsub, err := bus.SubscribeWithReply(
@@ -333,7 +333,7 @@ func (s *InMemoryMessageBusTestSuite) TestSubscribeWithReply_AtomicOnDuplicate()
 
 func (s *InMemoryMessageBusTestSuite) TestPublishAndSubscribe_NilGuards() {
 	bus := messaging.NewInMemoryMessageBus(
-		messaging.ConfigureInMemoryMessageBusSubjects("subj"),
+		messaging.WithSubjects("subj"),
 	)
 
 	_, err := bus.Subscribe(s.T().Context(), nil)

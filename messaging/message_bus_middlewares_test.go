@@ -16,7 +16,7 @@ func TestRecoverMiddleware_ReturnsErrorAndUnblocksPublishRequest(t *testing.T) {
 	t.Parallel()
 
 	bus := messaging.NewInMemoryMessageBus(
-		messaging.ConfigureInMemoryMessageBusSubjects("panic.req"),
+		messaging.WithSubjects("panic.req"),
 	)
 	var recovered any
 	bus.Use(messaging.RecoverMiddleware(func(r any) {
@@ -110,7 +110,7 @@ func TestInMemoryCommandBus_CommandBusReplierAndWildcard(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	reply, err := messaging.Request[messaging.BaseMessage](
+	reply, err := messaging.DispatchCommandRequest[messaging.BaseMessage](
 		t.Context(),
 		bus,
 		messaging.NewBaseCommand("order.create", messaging.WithID("cmd-42")),

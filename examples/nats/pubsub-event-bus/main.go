@@ -90,7 +90,7 @@ func main() {
 	pubSubBus := messagingnats.NewPubSubEventBus(publisher, consumer)
 
 	// Subscribe to messages of type "OrderCreated"
-	unsub, err := messaging.SubscribeEvent(
+	unsub, err := messaging.RegisterEventHandler(
 		ctx,
 		pubSubBus,
 		messaging.MessageHandlerFn[OrderCreatedEvent](func(ctx context.Context, evt OrderCreatedEvent) error {

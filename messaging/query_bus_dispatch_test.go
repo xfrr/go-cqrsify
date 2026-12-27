@@ -13,7 +13,7 @@ func TestDispatchQuery_Success(t *testing.T) {
 	t.Parallel()
 
 	var calls int
-	queryBus := messaging.NewInMemoryQueryBus(messaging.ConfigureInMemoryMessageBusSubjects("test.query"))
+	queryBus := messaging.NewInMemoryQueryBus(messaging.WithSubjects("test.query"))
 	handler := messaging.MessageHandlerWithReplyFn[messaging.Query, messaging.QueryReply](func(_ context.Context, _ messaging.Query) (messaging.QueryReply, error) {
 		calls++
 

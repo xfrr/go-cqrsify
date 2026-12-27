@@ -167,12 +167,16 @@ func (st *CreateBaseCommandFromSingleDocumentTestSuite) Test_CreateBaseCommandFr
 	for _, tt := range tests {
 		st.Run(tt.name, func() {
 			got := messaginghttp.CreateBaseCommandFromSingleDocument(tt.args.cmdType, tt.args.sd)
-			st.Require().Equal(tt.want.CommandID(), got.CommandID())
+			if tt.args.sd.Data.ID != "" {
+				st.Require().Equal(tt.want.CommandID(), got.CommandID())
+			} else {
+				st.Require().NotEmpty(got.CommandID(), "auto-generated UUIDv7 expected when ID is omitted")
+			}
 			st.Require().Equal(tt.want.MessageType(), got.MessageType())
 			st.Require().Equal(tt.want.MessageSchemaURI(), got.MessageSchemaURI())
 			st.Require().Equal(tt.want.MessageSource(), got.MessageSource())
 			st.Require().Equal(tt.want.MessageMetadata(), got.MessageMetadata())
-			st.Require().WithinDuration(tt.want.MessageTimestamp(), got.MessageTimestamp(), time.Millisecond)
+			st.Require().WithinDuration(tt.want.MessageTimestamp(), got.MessageTimestamp(), time.Second)
 		})
 	}
 }

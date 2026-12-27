@@ -1,6 +1,6 @@
 package messaging
 
-// Query represents an action or intent to change the state of the system.
+// Query represents a request for information without modifying system state.
 type Query interface {
 	Message
 
@@ -8,12 +8,6 @@ type Query interface {
 }
 
 type BaseQueryModifier = BaseMessageModifier
-
-func WithQueryID(queryID string) BaseQueryModifier {
-	return func(b *BaseMessage) {
-		b.id = queryID
-	}
-}
 
 // BaseQuery provides a basic implementation of the Query interface.
 type BaseQuery struct {

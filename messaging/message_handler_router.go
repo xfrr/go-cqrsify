@@ -92,13 +92,33 @@ func (r *MessageHandlerWithReplyTypedRouter[T, R]) Handle(ctx context.Context, m
 	return handlers[0].Handle(ctx, msg)
 }
 
-// RegisterCommandHandlerTypedRouter  is a helper function to register a CommandHandler in a MessageHandlerTypedRouter.
-func RegisterCommandHandlerTypedRouter[T Command](router *MessageHandlerTypedRouter[Command], commandType string, handler MessageHandler[T]) {
+// RegisterCommandHandlerTypedRouter registers a typed command handler in a CommandHandlerTypedRouter.
+func RegisterCommandHandlerTypedRouter[T Command](router *CommandHandlerTypedRouter, commandType string, handler MessageHandler[T]) {
 	router.Register(commandType, MessageHandlerFn[Command](func(ctx context.Context, msg Command) error {
 		castedMsg, ok := msg.(T)
 		if !ok {
 			var zero T
 			return InvalidMessageTypeError{
+				Actual:   fmt.Sprintf("%T", msg),
+				Expected: fmt.Sprintf("%T", zero),
+			}
+		}
+		return handler.Handle(ctx, castedMsg)
+	}))
+}
+
+// RegisterCommandHandlerWithReplyTypedRouter registers a typed command handler with reply
+// in a CommandHandlerWithReplyTypedRouter.
+func RegisterCommandHandlerWithReplyTypedRouter[T Command, R CommandReply](
+	router *CommandHandlerWithReplyTypedRouter,
+	commandType string,
+	handler MessageHandlerWithReply[T, R],
+) error {
+	return router.Register(commandType, MessageHandlerWithReplyFn[Command, CommandReply](func(ctx context.Context, msg Command) (CommandReply, error) {
+		castedMsg, ok := msg.(T)
+		if !ok {
+			var zero T
+			return nil, InvalidMessageTypeError{
 				Actual:   fmt.Sprintf("%T", msg),
 				Expected: fmt.Sprintf("%T", zero),
 			}
@@ -127,9 +147,9 @@ func NewEventHandlerTypedRouter() *MessageHandlerTypedRouter[Event] {
 	return NewMessageHandlerTypedRouter[Event]()
 }
 
-// RegisterQueryHandlerTypedRouter is a helper function to register a QueryHandler in a MessageHandlerWithReplyTypedRouter.
+// RegisterQueryHandlerTypedRouter registers a typed query handler in a QueryHandlerTypedRouter.
 func RegisterQueryHandlerTypedRouter[Q Query, R QueryReply](
-	router *MessageHandlerWithReplyTypedRouter[Query, QueryReply],
+	router *QueryHandlerTypedRouter,
 	queryType string,
 	handler MessageHandlerWithReply[Q, R],
 ) error {

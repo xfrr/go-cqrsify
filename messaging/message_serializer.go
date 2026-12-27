@@ -192,7 +192,7 @@ func RegisterJSONMessageSerializer[T Message, P any](s *JSONSerializer, msgType 
 }
 
 // RegisterJSONMessageDeserializer is a helper function to register a payload deserializer for a specific message type.
-func RegisterJSONMessageDeserializer[T Message, P any](d *JSONDeserializer, msgType string, decoder JSONMessageDecoder[T, P]) {
+func RegisterJSONMessageDeserializer[T Message, P any](d *JSONDeserializer, msgType string, decoder JSONMessageDecoder[T, P]) *JSONDeserializer {
 	d.registerEnvelopeDecoder(msgType, func(jsonMessage JSONMessage[json.RawMessage]) (Message, error) {
 		var payload P
 		trimmed := bytes.TrimSpace(jsonMessage.Payload)
@@ -214,6 +214,7 @@ func RegisterJSONMessageDeserializer[T Message, P any](d *JSONDeserializer, msgT
 
 		return decoder(typedMessage)
 	})
+	return d
 }
 
 func NewJSONMessage[P any](msg Message, payload P) JSONMessage[P] {

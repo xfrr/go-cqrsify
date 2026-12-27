@@ -51,10 +51,10 @@ type CommandConsumerReplier interface {
 	SubscribeWithReply(ctx context.Context, handler MessageHandlerWithReply[Command, CommandReply]) (UnsubscribeFunc, error)
 }
 
-// NewCommandHandlerFn creates a new CommandHandler from the given function.
-func CommandHandlerFn[C Command](fn func(ctx context.Context, cmd C) error) MessageHandler[Message] {
+// CommandHandlerFn creates a typed CommandHandler from the given function.
+func CommandHandlerFn[C Command](fn func(ctx context.Context, cmd C) error) MessageHandler[Command] {
 	var zeroCmd C
-	return MessageHandlerFn[Message](func(ctx context.Context, msg Message) error {
+	return MessageHandlerFn[Command](func(ctx context.Context, msg Command) error {
 		castCmd, ok := msg.(C)
 		if !ok {
 			return InvalidMessageTypeError{

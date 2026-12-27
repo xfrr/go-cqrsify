@@ -70,7 +70,7 @@ func TestMessageOptionsAndFromJSONHelpers(t *testing.T) {
 	qry := messaging.NewQueryFromJSON(jm)
 	require.Equal(t, "id-1", qry.QueryID())
 
-	qryWithOpt := messaging.NewBaseQuery("q.get", messaging.WithQueryID("q-99"))
+	qryWithOpt := messaging.NewBaseQuery("q.get", messaging.WithID("q-99"))
 	require.Equal(t, "q-99", qryWithOpt.QueryID())
 
 	qReply := messaging.NewBaseQueryReply(qryWithOpt, messaging.WithID("r-99"))
@@ -87,7 +87,7 @@ func TestRoutersAndSubscribeHelpers(t *testing.T) {
 	// Command router + RegisterCommandHandlerTypedRouter
 	cmdRouter := messaging.NewCommandHandlerTypedRouter()
 	var gotCmd string
-	messaging.RegisterCommandHandlerTypedRouter(&cmdRouter.MessageHandlerTypedRouter, "cmd.a",
+	messaging.RegisterCommandHandlerTypedRouter(cmdRouter, "cmd.a",
 		messaging.MessageHandlerFn[testCmd](func(_ context.Context, c testCmd) error {
 			gotCmd = c.Value
 			return nil
@@ -98,8 +98,8 @@ func TestRoutersAndSubscribeHelpers(t *testing.T) {
 
 	// Command router with reply
 	cmdReplyRouter := messaging.NewCommandHandlerWithReplyTypedRouter()
-	require.NoError(t, cmdReplyRouter.Register("cmd.r",
-		messaging.CommandHandlerWithReplyFn(func(_ context.Context, c testCmd) (testReply, error) {
+	require.NoError(t, messaging.RegisterCommandHandlerWithReplyTypedRouter(cmdReplyRouter, "cmd.r",
+		messaging.MessageHandlerWithReplyFn[testCmd, testReply](func(_ context.Context, c testCmd) (testReply, error) {
 			return testReply{Result: "replied:" + c.Value}, nil
 		}),
 	))
@@ -124,7 +124,7 @@ func TestRoutersAndSubscribeHelpers(t *testing.T) {
 	require.NoError(t, evtRouter.Handle(t.Context(), testEvt{BaseEvent: messaging.NewBaseEvent("evt.unknown")}))
 
 	// Subscribe helpers + DispatchCommand + Event/Command/Query buses
-	cmdBus := messaging.NewInMemoryCommandBus(messaging.ConfigureInMemoryMessageBusSubjects("cmd.h"))
+	cmdBus := messaging.NewInMemoryCommandBus(messaging.WithSubjects("cmd.h"))
 	cmdBus.Use(messaging.TimeoutMiddleware(time.Second))
 	unsubCmd, err := messaging.RegisterCommandHandler(t.Context(), cmdBus,
 		messaging.MessageHandlerFn[testCmd](func(_ context.Context, c testCmd) error {
@@ -138,9 +138,9 @@ func TestRoutersAndSubscribeHelpers(t *testing.T) {
 	require.NoError(t, unsubCmd())
 	require.NoError(t, cmdBus.Close())
 
-	evtBus := messaging.NewInMemoryEventBus(messaging.ConfigureInMemoryMessageBusSubjects("evt.h"))
+	evtBus := messaging.NewInMemoryEventBus(messaging.WithSubjects("evt.h"))
 	evtBus.Use(messaging.TimeoutMiddleware(time.Second))
-	unsubEvt, err := messaging.SubscribeEvent(t.Context(), evtBus,
+	unsubEvt, err := messaging.RegisterEventHandler(t.Context(), evtBus,
 		messaging.MessageHandlerFn[testEvt](func(_ context.Context, e testEvt) error {
 			gotEvt = e.Detail
 			return nil
@@ -152,7 +152,7 @@ func TestRoutersAndSubscribeHelpers(t *testing.T) {
 	require.NoError(t, unsubEvt())
 	require.NoError(t, evtBus.Close())
 
-	msgBus := messaging.NewInMemoryMessageBus(messaging.ConfigureInMemoryMessageBusSubjects("msg.h"))
+	msgBus := messaging.NewInMemoryMessageBus(messaging.WithSubjects("msg.h"))
 	unsubMsg, err := messaging.RegisterMessageHandler(t.Context(), msgBus,
 		messaging.MessageHandlerFn[testCmd](func(_ context.Context, c testCmd) error {
 			gotCmd = c.Value
@@ -230,4 +230,23 @@ func TestBaseTypes_StrictIsolation(t *testing.T) {
 	require.False(t, isCmd, "BaseQuery must not satisfy Command")
 	require.False(t, isEvt, "BaseQuery must not satisfy Event")
 	require.True(t, isQry)
+}
+
+func TestBaseMessage_AutoUUIDAndMetadataImmutability(t *testing.T) {
+	t.Parallel()
+
+	m1 := messaging.NewMessage("auto.id")
+	m2 := messaging.NewMessage("auto.id")
+	require.NotEmpty(t, m1.MessageID())
+	require.NotEmpty(t, m2.MessageID())
+	require.NotEqual(t, m1.MessageID(), m2.MessageID())
+
+	src := map[string]string{"k": "v"}
+	m3 := messaging.NewMessage("meta.copy", messaging.WithMetadata(src))
+	src["k"] = "mutated-caller"
+	require.Equal(t, "v", m3.MessageMetadata()["k"])
+
+	got := m3.MessageMetadata()
+	got["k"] = "mutated-reader"
+	require.Equal(t, "v", m3.MessageMetadata()["k"])
 }

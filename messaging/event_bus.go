@@ -31,10 +31,10 @@ type EventConsumer interface {
 	Subscribe(ctx context.Context, h MessageHandler[Event]) (UnsubscribeFunc, error)
 }
 
-// EventHandlerFn wraps the given EventHandlerFn into a MessageHandlerFn.
-func EventHandlerFn[E Event](fn func(ctx context.Context, evt E) error) MessageHandler[Message] {
+// EventHandlerFn wraps the given event handler function into a MessageHandler[Event].
+func EventHandlerFn[E Event](fn func(ctx context.Context, evt E) error) MessageHandler[Event] {
 	var zero E
-	return MessageHandlerFn[Message](func(ctx context.Context, msg Message) error {
+	return MessageHandlerFn[Event](func(ctx context.Context, msg Event) error {
 		castEvent, ok := msg.(E)
 		if !ok {
 			return InvalidMessageTypeError{
