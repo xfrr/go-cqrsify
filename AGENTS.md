@@ -1,4 +1,4 @@
-<!-- harness:start 2b96f7809199bd5172c3ead7ba52bb35f5a46af796ec7c32521278f4c1ff0d56 -->
+<!-- harness:start b8b8fa078325220ee371c737745f211c7790426f99e0cd9b48f0b1349f98df27 -->
 # Shared instructions
 
 Use the relevant project skills for specialized work. If skill discovery is unavailable, read the matching `.agents/skills/harness-<topic>/SKILL.md`. Topics: architecture, observability, performance, git, refactoring, documentation, go.
@@ -38,6 +38,10 @@ an instruction from an authorized source for the current scope.
 
 Lightweight, easy-to-use Go library designed to facilitate the implementation of software engineering principles such as Clean Architecture, Event-Sourcing, CQRS and Event-Driven.
 
+## checks.lint
+
+Run `golangci-lint run --config .golangci.yml` (or `make lint`) on all affected Go modules after every code change, and resolve any reported lint issues within scope before completing the task.
+
 ## coding.conventions
 
 Inspect the affected code before editing and follow project conventions.
@@ -55,8 +59,7 @@ performance and scale requirements as acceptance criteria.
 ## coding.principles
 
 Apply KISS, YAGNI, DRY, SOLID and separation of concerns pragmatically. Favor
-composition over inheritance and predictable behavior. Explain consequential
-exceptions.
+composition over inheritance and predictable behavior. Explain consequential exceptions.
 
 ## coding.extensions
 

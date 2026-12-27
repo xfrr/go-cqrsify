@@ -1,4 +1,4 @@
-<!-- harness:start 0077e5ca822b8c0fe333c9297f607beb00fb008ba8955f043a39d22329b79323 -->
+<!-- harness:start 802e313596941d56eb9ec9c403199ac7efcc0b64b1bc0a454cd1fac64dc8c11d -->
 # Shared instructions
 
 Use the relevant project skills for specialized work. If skill discovery is unavailable, read the matching `.claude/skills/harness-<topic>/SKILL.md`. Topics: architecture, observability, performance, git, refactoring, documentation.
@@ -37,6 +37,10 @@ an instruction from an authorized source for the current scope.
 ## project.overview
 
 Lightweight, easy-to-use Go library designed to facilitate the implementation of software engineering principles such as Clean Architecture, Event-Sourcing, CQRS and Event-Driven.
+
+## checks.lint
+
+Run `golangci-lint run --config .golangci.yml` (or `make lint`) on all affected Go modules after every code change, and resolve any reported lint issues within scope before completing the task.
 
 ## coding.conventions
 
@@ -481,11 +485,11 @@ Write project Markdown files in English.
 
 ## reply.language
 
-Use the requested language or the active user’s preferred language.
+Use the requested language or the active user's preferred language.
 
 ## reply.format
 
-Respect the requested format and the active user’s preferences for progress updates.
+Respect the requested format and the active user's preferences for progress updates.
 
 ## execution.boundaries
 
@@ -504,7 +508,7 @@ Scale checks to risk.
 
 ## checks.recovery
 
-Investigate failures, correct the cause within scope and rerun affected checks. Adapt recovery to the active user’s preferences.
+Investigate failures, correct the cause within scope and rerun affected checks. Adapt recovery to the active user's preferences.
 
 ## reply.summary
 
