@@ -245,7 +245,7 @@ func (tc *TypedCoordinator[T]) Get(ctx context.Context, sagaID string) (*Instanc
 	if err != nil {
 		return nil, state, err
 	}
-	if err := unmarshalState(inst.State, &state); err != nil {
+	if err = unmarshalState(inst.State, &state); err != nil {
 		return inst, state, err
 	}
 	return inst, state, nil

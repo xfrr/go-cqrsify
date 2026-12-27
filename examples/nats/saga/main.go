@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+
 	"github.com/xfrr/go-cqrsify/messaging"
 	messagingnats "github.com/xfrr/go-cqrsify/messaging/nats"
 	"github.com/xfrr/go-cqrsify/pkg/lock"
@@ -17,47 +19,82 @@ import (
 	"github.com/xfrr/go-cqrsify/saga"
 )
 
-const (
-	streamName = "cqrsify_examples_sagas"
+const streamName = "cqrsify_examples_sagas"
+
+var (
+	orderSubjects = saga.RemoteSubjects{
+		Action:     "cqrsify.examples.sagas.order.reserve.cmd",
+		Compensate: "cqrsify.examples.sagas.order.reserve.compensate.cmd",
+		Timeout:    5 * time.Second,
+	}
+	paymentSubjects = saga.RemoteSubjects{
+		Action:     "cqrsify.examples.sagas.payment.charge.cmd",
+		Compensate: "cqrsify.examples.sagas.payment.refund.cmd",
+		Timeout:    10 * time.Second,
+	}
+	inventorySubjects = saga.RemoteSubjects{
+		Action:     "cqrsify.examples.sagas.inventory.reduce.cmd",
+		Compensate: "cqrsify.examples.sagas.inventory.restore.cmd",
+		Timeout:    5 * time.Second,
+	}
+	deliverySubjects = saga.RemoteSubjects{
+		Action:     "cqrsify.examples.sagas.delivery.ship.cmd",
+		Compensate: "cqrsify.examples.sagas.delivery.cancel.cmd",
+		Timeout:    5 * time.Second,
+	}
+	allSubjects = []saga.RemoteSubjects{
+		orderSubjects,
+		paymentSubjects,
+		inventorySubjects,
+		deliverySubjects,
+	}
 )
 
 func main() {
 	ctx, signalCancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer signalCancel()
 
-	// Create NATS connection
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	if err := run(ctx, logger); err != nil {
+		logger.Error("nats saga example failed", slog.Any("error", err))
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, logger *slog.Logger) error {
 	nc, err := nats.Connect(nats.DefaultURL)
 	if err != nil {
-		panic(err)
+		return fmt.Errorf("connect nats: %w", err)
 	}
+	defer func() {
+		_ = nc.Drain()
+		nc.Close()
+	}()
 
 	js, err := jetstream.New(nc)
 	if err != nil {
-		panic(err)
+		return fmt.Errorf("init jetstream: %w", err)
 	}
 
-	_, err = js.CreateOrUpdateStream(
-		ctx,
-		jetstream.StreamConfig{
-			Name:      streamName,
-			Subjects:  []string{"cqrsify.examples.sagas.>"},
-			Storage:   jetstream.MemoryStorage,
-			Retention: jetstream.LimitsPolicy,
-		},
-	)
-	if err != nil {
-		panic(err)
+	if _, err := js.CreateOrUpdateStream(ctx, jetstream.StreamConfig{
+		Name:      streamName,
+		Subjects:  []string{"cqrsify.examples.sagas.>"},
+		Storage:   jetstream.MemoryStorage,
+		Retention: jetstream.LimitsPolicy,
+	}); err != nil {
+		return fmt.Errorf("create stream: %w", err)
 	}
+	defer func() {
+		// Use a non-cancelled context so cleanup succeeds even on SIGINT/SIGTERM.
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = js.DeleteStream(cleanupCtx, streamName)
+	}()
 
-	cleanup := func() {
-		_ = js.DeleteStream(ctx, streamName)
-		nc.Drain()
-		nc.Close()
-	}
-
-	// Create JetStream-based CommandBus
-	jsonSerializer := createJsonSerializer()
-	jsonDeserializer := createJsonDeserializer()
+	jsonSerializer := messaging.NewJSONSerializer()
+	jsonDeserializer := messaging.NewJSONDeserializer()
+	// Registers .cmd, .result, and .error codecs for every action and compensation subject.
+	saga.RegisterRemoteSubjects(jsonSerializer, jsonDeserializer, allSubjects...)
 
 	publisher, err := messagingnats.NewJetStreamMessagePublisher(
 		js,
@@ -66,8 +103,12 @@ func main() {
 		messagingnats.WithJetStreamPublishMessageDeserializer(jsonDeserializer),
 	)
 	if err != nil {
-		cleanup()
-		panic(err)
+		return fmt.Errorf("create publisher: %w", err)
+	}
+
+	filterSubjects := make([]string, 0, len(allSubjects)*2)
+	for _, s := range allSubjects {
+		filterSubjects = append(filterSubjects, s.Action, s.Compensate)
 	}
 
 	cmdConsumer, err := messagingnats.NewJetStreamMessageConsumer(
@@ -77,115 +118,52 @@ func main() {
 		messagingnats.WithJetStreamConsumerMessageSerializer[jetstream.ConsumerConfig](jsonSerializer),
 		messagingnats.WithJetStreamConsumerMessageDeserializer[jetstream.ConsumerConfig](jsonDeserializer),
 		messagingnats.WithJetStreamConsumerConfig(jetstream.ConsumerConfig{
-			Name:      "cqrsify_examples_sagas_consumer",
-			AckPolicy: jetstream.AckExplicitPolicy,
-			FilterSubjects: []string{
-				// Listen to all saga command subjects for simplicity
-				// In production, consider split consumers per bounded context
-				"cqrsify.examples.sagas.order.reserve.cmd",
-				"cqrsify.examples.sagas.order.reserve.compensate.cmd",
-				"cqrsify.examples.sagas.payment.charge.cmd",
-				"cqrsify.examples.sagas.payment.refund.cmd",
-				"cqrsify.examples.sagas.inventory.reduce.cmd",
-				"cqrsify.examples.sagas.inventory.restore.cmd",
-				"cqrsify.examples.sagas.delivery.ship.cmd",
-				"cqrsify.examples.sagas.delivery.cancel.cmd",
-			},
+			Name:           "cqrsify_examples_sagas_consumer",
+			AckPolicy:      jetstream.AckExplicitPolicy,
+			FilterSubjects: filterSubjects,
 		}),
 	)
 	if err != nil {
-		cleanup()
-		panic(err)
+		return fmt.Errorf("create consumer: %w", err)
 	}
 
-	cmdRouter := newCommandRoutedHandler()
-
-	unsub, err := cmdConsumer.SubscribeWithReply(ctx, cmdRouter)
+	unsub, err := cmdConsumer.SubscribeWithReply(ctx, newCommandRoutedHandler())
 	if err != nil {
-		cleanup()
-		panic(err)
+		return fmt.Errorf("subscribe command router: %w", err)
 	}
-	defer unsub()
+	defer func() { _ = unsub() }()
 
 	cmdBus := messagingnats.NewJetStreamCommandBus(publisher, cmdConsumer)
-
-	def := &saga.Definition{
-		Name: "checkout",
-		Steps: []saga.Step{
-			{
-				Name:                     "create_order",
-				Action:                   saga.MessagingRemoteAction(cmdBus, saga.RemoteSubjects{Action: "cqrsify.examples.sagas.order.reserve.cmd", Compensate: "cqrsify.examples.sagas.order.reserve.compensate.cmd", Timeout: 5 * time.Second}),
-				Compensate:               saga.MessagingRemoteCompensation(cmdBus, saga.RemoteSubjects{Action: "cqrsify.examples.sagas.order.reserve.cmd", Compensate: "cqrsify.examples.sagas.order.reserve.compensate.cmd", Timeout: 5 * time.Second}),
-				RetryOptions:             retry.Options{MaxAttempts: 5, Strategy: retry.ExponentialStrategy{Base: 500 * time.Millisecond, Factor: 2.0, Cap: 5 * time.Second}},
-				CompensationRetryOptions: retry.Options{MaxAttempts: 3, Strategy: retry.ExponentialStrategy{Base: 500 * time.Millisecond, Factor: 2.0, Cap: 5 * time.Second}},
-				Timeout:                  5 * time.Second,
-				IdempotencyFn:            func(ex *saga.Execution) string { return "order:" + ex.SagaID },
-			},
-			{
-				Name:                     "process_payment",
-				Action:                   saga.MessagingRemoteAction(cmdBus, saga.RemoteSubjects{Action: "cqrsify.examples.sagas.payment.charge.cmd", Compensate: "cqrsify.examples.sagas.payment.refund.cmd", Timeout: 15 * time.Second}),
-				Compensate:               saga.MessagingRemoteCompensation(cmdBus, saga.RemoteSubjects{Action: "cqrsify.examples.sagas.payment.charge.cmd", Compensate: "cqrsify.examples.sagas.payment.refund.cmd", Timeout: 15 * time.Second}),
-				RetryOptions:             retry.Options{MaxAttempts: 3, Strategy: retry.ExponentialStrategy{Base: time.Second, Factor: 2.0, Cap: 8 * time.Second}},
-				CompensationRetryOptions: retry.Options{MaxAttempts: 2, Strategy: retry.ExponentialStrategy{Base: 2 * time.Second, Factor: 2.0, Cap: 10 * time.Second}},
-				Timeout:                  5 * time.Second,
-				IdempotencyFn:            func(ex *saga.Execution) string { return "payment:" + ex.SagaID },
-			},
-			{
-				Name:                     "update_inventory",
-				Action:                   saga.MessagingRemoteAction(cmdBus, saga.RemoteSubjects{Action: "cqrsify.examples.sagas.inventory.reduce.cmd", Compensate: "cqrsify.examples.sagas.inventory.restore.cmd"}),
-				Compensate:               saga.MessagingRemoteCompensation(cmdBus, saga.RemoteSubjects{Action: "cqrsify.examples.sagas.inventory.reduce.cmd", Compensate: "cqrsify.examples.sagas.inventory.restore.cmd"}),
-				RetryOptions:             retry.Options{MaxAttempts: 4, Strategy: retry.ExponentialStrategy{Base: 400 * time.Millisecond, Factor: 2.0, Cap: 6 * time.Second}},
-				CompensationRetryOptions: retry.Options{MaxAttempts: 3, Strategy: retry.ExponentialStrategy{Base: 500 * time.Millisecond, Factor: 2.0, Cap: 5 * time.Second}},
-				Timeout:                  5 * time.Second,
-				IdempotencyFn:            func(ex *saga.Execution) string { return "inventory:" + ex.SagaID },
-			},
-			{
-				Name:          "deliver_order",
-				Action:        saga.MessagingRemoteAction(cmdBus, saga.RemoteSubjects{Action: "cqrsify.examples.sagas.delivery.ship.cmd", Compensate: "cqrsify.examples.sagas.delivery.cancel.cmd"}),
-				Compensate:    saga.MessagingRemoteCompensation(cmdBus, saga.RemoteSubjects{Action: "cqrsify.examples.sagas.delivery.ship.cmd", Compensate: "cqrsify.examples.sagas.delivery.cancel.cmd"}),
-				RetryOptions:  retry.Options{MaxAttempts: 2, Strategy: retry.ExponentialStrategy{Base: time.Second, Factor: 2.0, Cap: 5 * time.Second}},
-				Timeout:       5 * time.Second,
-				IdempotencyFn: func(ex *saga.Execution) string { return "delivery:" + ex.SagaID },
-			},
-		},
+	def, err := buildCheckoutDefinition(cmdBus)
+	if err != nil {
+		return fmt.Errorf("build saga definition: %w", err)
 	}
 
+	auditLog := saga.NewInMemoryAuditLog()
 	coord := saga.NewCoordinator(def, saga.NewInMemoryStore(), lock.NewInMemoryLocker(), saga.CoordinatorConfig{
 		LockTTL: 10 * time.Second,
-		Hooks: saga.Hooks{
-			OnStepStart: func(ctx context.Context, si *saga.Instance, s saga.StepState) {
-				fmt.Printf("→ start %q attempt %d\n", s.Name, s.Attempt)
-			},
-			OnStepSuccess: func(ctx context.Context, si *saga.Instance, s saga.StepState) {
-				fmt.Printf("✓ success %q\n", s.Name)
-			},
-			OnStepFailure: func(ctx context.Context, si *saga.Instance, s saga.StepState, err error) {
-				fmt.Printf("✗ failure %q: %v\n", s.Name, err)
-			},
-			OnStepCompensationOK: func(ctx context.Context, si *saga.Instance, s saga.StepState) {
-				fmt.Printf("↶ compensated %q\n", s.Name)
-			},
-			OnStepCompensationKO: func(ctx context.Context, si *saga.Instance, s saga.StepState, err error) {
-				fmt.Printf("↷ compensation failed for %q: %v\n", s.Name, err)
-			},
-			OnSagaCompensating: func(ctx context.Context, si *saga.Instance, from int) {
-				fmt.Printf("↶ saga %q compensating from step %d\n", si.Name, from)
-			},
-			OnSagaCompensatingFinished: func(ctx context.Context, si *saga.Instance) {
-				switch si.Status {
-				case saga.StatusCompensateSuccess:
-					fmt.Printf("✔ saga %q compensated successfully\n", si.Name)
-				case saga.StatusCompensateFailed:
-					fmt.Printf("⚠ saga %q compensated with errors\n", si.Name)
-				default:
-					fmt.Printf("↶ saga %q compensation finished with status %s\n", si.Name, si.Status)
-				}
-			},
-			OnSagaCompleted: func(ctx context.Context, si *saga.Instance) {
-				fmt.Printf("🎉 saga %q completed\n", si.Name)
-			},
+		Hooks: saga.CombineHooks(
+			saga.SlogHooks(logger),
+			saga.AuditHooks(auditLog, nil),
+		),
+	})
+
+	runner, err := saga.NewRunner(coord, saga.RunnerConfig{
+		Concurrency:   2,
+		SweepInterval: time.Second,
+		OnError: func(errCtx context.Context, sagaID string, runErr error) {
+			logger.ErrorContext(errCtx, "saga execution error",
+				slog.String("saga_id", sagaID),
+				slog.Any("error", runErr),
+			)
 		},
 	})
+	if err != nil {
+		return fmt.Errorf("create runner: %w", err)
+	}
+	if err := runner.Start(ctx); err != nil {
+		return fmt.Errorf("start runner: %w", err)
+	}
 
 	input := map[string]any{
 		"user_id":          "u-42",
@@ -196,287 +174,120 @@ func main() {
 		"shipping_address": "Av. Principal 123",
 	}
 
-	// Start a saga execution
-	id, err := coord.Start(ctx, input, map[string]string{"tenant": "acme"})
+	id, err := runner.StartAsync(ctx, input, map[string]string{"tenant": "acme"})
 	if err != nil {
-		cleanup()
-		panic(err)
+		return fmt.Errorf("start saga: %w", err)
 	}
 
-	// A scheduler or HTTP handler would call Run repeatedly until terminal:
-	for range 20 {
-		select {
-		case <-ctx.Done():
-			return
-		default:
-		}
-
-		err = coord.Run(ctx, id)
-		if err != nil {
-			fmt.Println("✗ fatal error running saga:", err)
-			break
-		}
-
-		time.Sleep(300 * time.Millisecond)
+	// Graceful stop drains queued sagas and waits for completion.
+	stopCtx, stopCancel := context.WithTimeout(ctx, 30*time.Second)
+	defer stopCancel()
+	if err := runner.Stop(stopCtx); err != nil {
+		return fmt.Errorf("stop runner: %w", err)
 	}
 
-	cleanup()
+	inst, err := coord.Get(ctx, id)
+	if err != nil {
+		return fmt.Errorf("load saga state: %w", err)
+	}
+	fmt.Printf("Saga %s finished with status=%s\n", inst.ID, inst.Status)
+	fmt.Println("Audit timeline:")
+	for _, ev := range auditLog.Events(id) {
+		fmt.Printf("  - %-28s step=%-18s status=%s\n", ev.Type, ev.StepName, ev.SagaStatus)
+	}
+	return nil
 }
 
-func createJsonSerializer() messaging.MessageSerializer {
-	jsonSerializer := messaging.NewJSONSerializer()
-	messaging.RegisterJSONMessageSerializer(
-		jsonSerializer,
-		"cqrsify.examples.sagas.order.reserve.cmd",
-		saga.RemotePayloadFromJSONEncoder,
-	)
-	messaging.RegisterJSONMessageSerializer(
-		jsonSerializer,
-		"cqrsify.examples.sagas.order.reserve.cmd.result",
-		saga.RemoteResultFromJSONEncoder,
-	)
-	messaging.RegisterJSONMessageSerializer(
-		jsonSerializer,
-		"cqrsify.examples.sagas.order.reserve.compensate.cmd",
-		saga.RemotePayloadFromJSONEncoder,
-	)
-	messaging.RegisterJSONMessageSerializer(
-		jsonSerializer,
-		"cqrsify.examples.sagas.order.reserve.compensate.cmd.result",
-		saga.RemoteResultFromJSONEncoder,
-	)
-
-	messaging.RegisterJSONMessageSerializer(
-		jsonSerializer,
-		"cqrsify.examples.sagas.payment.charge.cmd",
-		saga.RemotePayloadFromJSONEncoder,
-	)
-	messaging.RegisterJSONMessageSerializer(
-		jsonSerializer,
-		"cqrsify.examples.sagas.payment.charge.cmd.result",
-		saga.RemoteResultFromJSONEncoder,
-	)
-	messaging.RegisterJSONMessageSerializer(
-		jsonSerializer,
-		"cqrsify.examples.sagas.payment.refund.cmd",
-		saga.RemotePayloadFromJSONEncoder,
-	)
-	messaging.RegisterJSONMessageSerializer(
-		jsonSerializer,
-		"cqrsify.examples.sagas.payment.refund.cmd.result",
-		saga.RemoteResultFromJSONEncoder,
-	)
-
-	messaging.RegisterJSONMessageSerializer(
-		jsonSerializer,
-		"cqrsify.examples.sagas.inventory.reduce.cmd",
-		saga.RemotePayloadFromJSONEncoder,
-	)
-	messaging.RegisterJSONMessageSerializer(
-		jsonSerializer,
-		"cqrsify.examples.sagas.inventory.reduce.cmd.result",
-		saga.RemoteResultFromJSONEncoder,
-	)
-
-	messaging.RegisterJSONMessageSerializer(
-		jsonSerializer,
-		"cqrsify.examples.sagas.inventory.restore.cmd",
-		saga.RemotePayloadFromJSONEncoder,
-	)
-	messaging.RegisterJSONMessageSerializer(
-		jsonSerializer,
-		"cqrsify.examples.sagas.inventory.restore.cmd.result",
-		saga.RemoteResultFromJSONEncoder,
-	)
-
-	messaging.RegisterJSONMessageSerializer(
-		jsonSerializer,
-		"cqrsify.examples.sagas.delivery.ship.cmd",
-		saga.RemotePayloadFromJSONEncoder,
-	)
-	messaging.RegisterJSONMessageSerializer(
-		jsonSerializer,
-		"cqrsify.examples.sagas.delivery.ship.cmd.result",
-		saga.RemoteResultFromJSONEncoder,
-	)
-	messaging.RegisterJSONMessageSerializer(
-		jsonSerializer,
-		"cqrsify.examples.sagas.delivery.cancel.cmd",
-		saga.RemotePayloadFromJSONEncoder,
-	)
-	messaging.RegisterJSONMessageSerializer(
-		jsonSerializer,
-		"cqrsify.examples.sagas.delivery.cancel.cmd.result",
-		saga.RemoteResultFromJSONEncoder,
-	)
-	return jsonSerializer
-}
-
-func createJsonDeserializer() messaging.MessageDeserializer {
-	jsonDeserializer := messaging.NewJSONDeserializer()
-	messaging.RegisterJSONMessageDeserializer(
-		jsonDeserializer,
-		"cqrsify.examples.sagas.order.reserve.cmd",
-		saga.RemotePayloadFromJSONDecoder,
-	)
-	messaging.RegisterJSONMessageDeserializer(
-		jsonDeserializer,
-		"cqrsify.examples.sagas.order.reserve.cmd.result",
-		saga.RemoteResultFromJSONDecoder,
-	)
-	messaging.RegisterJSONMessageDeserializer(
-		jsonDeserializer,
-		"cqrsify.examples.sagas.order.reserve.compensate.cmd",
-		saga.RemotePayloadFromJSONDecoder,
-	)
-	messaging.RegisterJSONMessageDeserializer(
-		jsonDeserializer,
-		"cqrsify.examples.sagas.order.reserve.compensate.cmd.result",
-		saga.RemoteResultFromJSONDecoder,
-	)
-
-	// Payment
-	messaging.RegisterJSONMessageDeserializer(
-		jsonDeserializer,
-		"cqrsify.examples.sagas.payment.charge.cmd",
-		saga.RemotePayloadFromJSONDecoder,
-	)
-	messaging.RegisterJSONMessageDeserializer(
-		jsonDeserializer,
-		"cqrsify.examples.sagas.payment.charge.cmd.result",
-		saga.RemoteResultFromJSONDecoder,
-	)
-	messaging.RegisterJSONMessageDeserializer(
-		jsonDeserializer,
-		"cqrsify.examples.sagas.payment.refund.cmd",
-		saga.RemotePayloadFromJSONDecoder,
-	)
-	messaging.RegisterJSONMessageDeserializer(
-		jsonDeserializer,
-		"cqrsify.examples.sagas.payment.refund.cmd.result",
-		saga.RemoteResultFromJSONDecoder,
-	)
-
-	// Inventory
-	messaging.RegisterJSONMessageDeserializer(
-		jsonDeserializer,
-		"cqrsify.examples.sagas.inventory.reduce.cmd",
-		saga.RemotePayloadFromJSONDecoder,
-	)
-	messaging.RegisterJSONMessageDeserializer(
-		jsonDeserializer,
-		"cqrsify.examples.sagas.inventory.reduce.cmd.result",
-		saga.RemoteResultFromJSONDecoder,
-	)
-	messaging.RegisterJSONMessageDeserializer(
-		jsonDeserializer,
-		"cqrsify.examples.sagas.inventory.restore.cmd",
-		saga.RemotePayloadFromJSONDecoder,
-	)
-	messaging.RegisterJSONMessageDeserializer(
-		jsonDeserializer,
-		"cqrsify.examples.sagas.inventory.restore.cmd.result",
-		saga.RemoteResultFromJSONDecoder,
-	)
-
-	// Delivery
-	messaging.RegisterJSONMessageDeserializer(
-		jsonDeserializer,
-		"cqrsify.examples.sagas.delivery.ship.cmd",
-		saga.RemotePayloadFromJSONDecoder,
-	)
-	messaging.RegisterJSONMessageDeserializer(
-		jsonDeserializer,
-		"cqrsify.examples.sagas.delivery.ship.cmd.result",
-		saga.RemoteResultFromJSONDecoder,
-	)
-	messaging.RegisterJSONMessageDeserializer(
-		jsonDeserializer,
-		"cqrsify.examples.sagas.delivery.cancel.cmd",
-		saga.RemotePayloadFromJSONDecoder,
-	)
-	messaging.RegisterJSONMessageDeserializer(
-		jsonDeserializer,
-		"cqrsify.examples.sagas.delivery.cancel.cmd.result",
-		saga.RemoteResultFromJSONDecoder,
-	)
-	return jsonDeserializer
+func buildCheckoutDefinition(cmdBus messaging.CommandBusReplier) (*saga.Definition, error) {
+	return saga.NewDefinitionBuilder("checkout").
+		Version(1).
+		Step(saga.Step{
+			Name:                     "create_order",
+			Action:                   saga.MessagingRemoteAction(cmdBus, orderSubjects),
+			Compensate:               saga.MessagingRemoteCompensation(cmdBus, orderSubjects),
+			RetryOptions:             retry.Options{MaxAttempts: 5, Strategy: retry.ExponentialStrategy{Base: 500 * time.Millisecond, Factor: 2.0, Cap: 5 * time.Second}},
+			CompensationRetryOptions: retry.Options{MaxAttempts: 3, Strategy: retry.ExponentialStrategy{Base: 500 * time.Millisecond, Factor: 2.0, Cap: 5 * time.Second}},
+			Timeout:                  orderSubjects.Timeout,
+			IdempotencyFn:            func(ex *saga.Execution) string { return "order:" + ex.SagaID },
+		}).
+		Step(saga.Step{
+			Name:                     "process_payment",
+			Action:                   saga.MessagingRemoteAction(cmdBus, paymentSubjects),
+			Compensate:               saga.MessagingRemoteCompensation(cmdBus, paymentSubjects),
+			RetryOptions:             retry.Options{MaxAttempts: 3, Strategy: retry.ExponentialStrategy{Base: time.Second, Factor: 2.0, Cap: 8 * time.Second}},
+			CompensationRetryOptions: retry.Options{MaxAttempts: 2, Strategy: retry.ExponentialStrategy{Base: 2 * time.Second, Factor: 2.0, Cap: 10 * time.Second}},
+			Timeout:                  paymentSubjects.Timeout,
+			IdempotencyFn:            func(ex *saga.Execution) string { return "payment:" + ex.SagaID },
+		}).
+		Step(saga.Step{
+			Name:                     "update_inventory",
+			Action:                   saga.MessagingRemoteAction(cmdBus, inventorySubjects),
+			Compensate:               saga.MessagingRemoteCompensation(cmdBus, inventorySubjects),
+			RetryOptions:             retry.Options{MaxAttempts: 4, Strategy: retry.ExponentialStrategy{Base: 400 * time.Millisecond, Factor: 2.0, Cap: 6 * time.Second}},
+			CompensationRetryOptions: retry.Options{MaxAttempts: 3, Strategy: retry.ExponentialStrategy{Base: 500 * time.Millisecond, Factor: 2.0, Cap: 5 * time.Second}},
+			Timeout:                  inventorySubjects.Timeout,
+			IdempotencyFn:            func(ex *saga.Execution) string { return "inventory:" + ex.SagaID },
+		}).
+		Step(saga.Step{
+			Name:                     "deliver_order",
+			Action:                   saga.MessagingRemoteAction(cmdBus, deliverySubjects),
+			Compensate:               saga.MessagingRemoteCompensation(cmdBus, deliverySubjects),
+			RetryOptions:             retry.Options{MaxAttempts: 2, Strategy: retry.ExponentialStrategy{Base: time.Second, Factor: 2.0, Cap: 5 * time.Second}},
+			CompensationRetryOptions: retry.Options{MaxAttempts: 3, Strategy: retry.ExponentialStrategy{Base: 500 * time.Millisecond, Factor: 2.0, Cap: 5 * time.Second}},
+			Timeout:                  deliverySubjects.Timeout,
+			IdempotencyFn:            func(ex *saga.Execution) string { return "delivery:" + ex.SagaID },
+		}).
+		Build()
 }
 
 func newCommandRoutedHandler() *messaging.CommandHandlerWithReplyTypedRouter {
 	cmdRouter := messaging.NewCommandHandlerWithReplyTypedRouter()
 	cmdRouter.Register(
-		"cqrsify.examples.sagas.order.reserve.cmd",
-		messaging.CommandHandlerWithReplyFn(func(ctx context.Context, cmd saga.RemotePayload) (messaging.CommandReply, error) {
-			remoteResultOK := saga.RemoteResultOK(cmd, map[string]any{
-				"order_id": "order-12345",
-			})
-			return remoteResultOK, nil
+		orderSubjects.Action,
+		messaging.CommandHandlerWithReplyFn(func(_ context.Context, cmd saga.RemotePayload) (messaging.CommandReply, error) {
+			return saga.RemoteResultOK(cmd, map[string]any{"order_id": "order-12345"}), nil
 		}),
 	)
 	cmdRouter.Register(
-		"cqrsify.examples.sagas.order.reserve.compensate.cmd",
-		messaging.CommandHandlerWithReplyFn(func(ctx context.Context, cmd saga.RemotePayload) (messaging.CommandReply, error) {
-			remoteResultOK := saga.RemoteResultOK(cmd, map[string]any{
-				"compensated": true,
-			})
-			return remoteResultOK, nil
-		}),
-	)
-
-	// Payment
-	cmdRouter.Register(
-		"cqrsify.examples.sagas.payment.charge.cmd",
-		messaging.CommandHandlerWithReplyFn(func(ctx context.Context, cmd saga.RemotePayload) (messaging.CommandReply, error) {
-			remoteResultOK := saga.RemoteResultOK(cmd, map[string]any{
-				"payment_id": "payment-67890",
-			})
-			return remoteResultOK, nil
+		orderSubjects.Compensate,
+		messaging.CommandHandlerWithReplyFn(func(_ context.Context, cmd saga.RemotePayload) (messaging.CommandReply, error) {
+			return saga.RemoteResultOK(cmd, map[string]any{"compensated": true}), nil
 		}),
 	)
 	cmdRouter.Register(
-		"cqrsify.examples.sagas.payment.refund.cmd",
-		messaging.CommandHandlerWithReplyFn(func(ctx context.Context, cmd saga.RemotePayload) (messaging.CommandReply, error) {
-			remoteResultOK := saga.RemoteResultOK(cmd, map[string]any{
-				"refunded": true,
-			})
-			return remoteResultOK, nil
+		paymentSubjects.Action,
+		messaging.CommandHandlerWithReplyFn(func(_ context.Context, cmd saga.RemotePayload) (messaging.CommandReply, error) {
+			return saga.RemoteResultOK(cmd, map[string]any{"payment_id": "payment-67890"}), nil
 		}),
 	)
 	cmdRouter.Register(
-		"cqrsify.examples.sagas.inventory.reduce.cmd",
-		messaging.CommandHandlerWithReplyFn(func(ctx context.Context, cmd saga.RemotePayload) (messaging.CommandReply, error) {
-			remoteResultOK := saga.RemoteResultOK(cmd, map[string]any{
-				"inventory_updated": true,
-			})
-			return remoteResultOK, nil
+		paymentSubjects.Compensate,
+		messaging.CommandHandlerWithReplyFn(func(_ context.Context, cmd saga.RemotePayload) (messaging.CommandReply, error) {
+			return saga.RemoteResultOK(cmd, map[string]any{"refunded": true}), nil
 		}),
 	)
 	cmdRouter.Register(
-		"cqrsify.examples.sagas.inventory.restore.cmd",
-		messaging.CommandHandlerWithReplyFn(func(ctx context.Context, cmd saga.RemotePayload) (messaging.CommandReply, error) {
-			remoteResultOK := saga.RemoteResultOK(cmd, map[string]any{
-				"inventory_restored": true,
-			})
-			return remoteResultOK, nil
+		inventorySubjects.Action,
+		messaging.CommandHandlerWithReplyFn(func(_ context.Context, cmd saga.RemotePayload) (messaging.CommandReply, error) {
+			return saga.RemoteResultOK(cmd, map[string]any{"inventory_updated": true}), nil
 		}),
 	)
 	cmdRouter.Register(
-		"cqrsify.examples.sagas.delivery.ship.cmd",
-		messaging.CommandHandlerWithReplyFn(func(ctx context.Context, cmd saga.RemotePayload) (messaging.CommandReply, error) {
-			remoteResultOK := saga.RemoteResultOK(cmd, map[string]any{
-				"shipment_id": "shipment-54321",
-			})
-			return remoteResultOK, nil
+		inventorySubjects.Compensate,
+		messaging.CommandHandlerWithReplyFn(func(_ context.Context, cmd saga.RemotePayload) (messaging.CommandReply, error) {
+			return saga.RemoteResultOK(cmd, map[string]any{"inventory_restored": true}), nil
 		}),
 	)
 	cmdRouter.Register(
-		"cqrsify.examples.sagas.delivery.cancel.cmd",
-		messaging.CommandHandlerWithReplyFn(func(ctx context.Context, cmd saga.RemotePayload) (messaging.CommandReply, error) {
-			remoteResultOK := saga.RemoteResultOK(cmd, map[string]any{
-				"delivery_canceled": true,
-			})
-			return remoteResultOK, nil
+		deliverySubjects.Action,
+		messaging.CommandHandlerWithReplyFn(func(_ context.Context, cmd saga.RemotePayload) (messaging.CommandReply, error) {
+			return saga.RemoteResultOK(cmd, map[string]any{"shipment_id": "shipment-54321"}), nil
+		}),
+	)
+	cmdRouter.Register(
+		deliverySubjects.Compensate,
+		messaging.CommandHandlerWithReplyFn(func(_ context.Context, cmd saga.RemotePayload) (messaging.CommandReply, error) {
+			return saga.RemoteResultOK(cmd, map[string]any{"delivery_canceled": true}), nil
 		}),
 	)
 	return cmdRouter
