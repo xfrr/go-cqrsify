@@ -105,4 +105,20 @@ func TestHandleEventAndOptions(t *testing.T) {
 		require.ErrorAs(t, err, &typeErr)
 		require.Contains(t, typeErr.Error(), "invalid event type")
 	})
+
+	t.Run("works with non-string comparable aggregate IDs", func(t *testing.T) {
+		agg := domain.NewAggregate(42, "NumericOrder")
+		var received string
+		domain.HandleEvent(agg, "custom.event", func(_ *domain.BaseAggregate[int], e customEvent) error {
+			received = e.Value
+			return nil
+		})
+
+		evt := customEvent{
+			BaseEvent: domain.NewEvent("custom.event", domain.CreateEventAggregateRef(agg)),
+			Value:     "typed-int-id",
+		}
+		require.NoError(t, domain.NextEvent(agg, evt))
+		require.Equal(t, "typed-int-id", received)
+	})
 }

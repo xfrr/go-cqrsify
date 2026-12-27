@@ -11,7 +11,7 @@ import (
 
 func TestBaseAggregateRepository_SaveUpdatesWithoutDuplicates(t *testing.T) {
 	ctx := context.Background()
-	repo := inmemory.NewBaseAggregateRepository()
+	repo := inmemory.NewBaseAggregateRepository[*domain.BaseAggregate[string], string]()
 
 	agg1 := domain.NewAggregate("id-1", "order-v1")
 	require.NoError(t, repo.Save(ctx, agg1))
@@ -33,7 +33,7 @@ func TestBaseAggregateRepository_SaveUpdatesWithoutDuplicates(t *testing.T) {
 
 func TestBaseAggregateRepository_CRUDAndVersioning(t *testing.T) {
 	ctx := context.Background()
-	repo := inmemory.NewBaseAggregateRepository()
+	repo := inmemory.NewBaseAggregateRepository[*domain.BaseAggregate[string], string]()
 
 	agg := domain.NewAggregate("id-1", "order")
 	require.NoError(t, domain.NextEvent(agg, domain.NewEvent("created", domain.CreateEventAggregateRef(agg))))
@@ -78,11 +78,11 @@ func TestBaseAggregateRepository_CRUDAndVersioning(t *testing.T) {
 	_, err = repo.GetVersion(ctx, "id-1", 2)
 	require.ErrorIs(t, err, domain.ErrNotFound)
 
-	matched, err := repo.Search(ctx, domain.SearchCriteria().WithSearchAggregateNames("order"))
+	matched, err := repo.Search(ctx, domain.SearchCriteria[string]().WithSearchAggregateNames("order"))
 	require.NoError(t, err)
 	require.Len(t, matched, 1)
 
-	unmatched, err := repo.Search(ctx, domain.SearchCriteria().WithSearchAggregateNames("other"))
+	unmatched, err := repo.Search(ctx, domain.SearchCriteria[string]().WithSearchAggregateNames("other"))
 	require.NoError(t, err)
 	require.Empty(t, unmatched)
 }

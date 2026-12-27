@@ -28,28 +28,3 @@ type EventSourcedAggregate[ID comparable] interface {
 	// HandleEvent registers an event handler for the given event name on the aggregate.
 	HandleEvent(eventName string, handler func(event Event) error)
 }
-
-func CastAggregate[OutID comparable, InID comparable](a Aggregate[InID]) (*BaseAggregate[OutID], bool) {
-	id, ok := any(a.AggregateID()).(OutID)
-	if !ok {
-		return nil, false
-	}
-
-	var version AggregateVersion
-	if va, isVersioned := a.(VersionedAggregate[InID]); isVersioned {
-		version = va.AggregateVersion()
-	}
-
-	var events []Event
-	if ea, isEventSourced := a.(EventSourcedAggregate[InID]); isEventSourced {
-		events = ea.AggregateEvents()
-	}
-
-	return &BaseAggregate[OutID]{
-		id:       id,
-		name:     a.AggregateName(),
-		version:  version,
-		events:   events,
-		handlers: map[string][]func(Event) error{},
-	}, true
-}

@@ -6,7 +6,7 @@ import "context"
 type EventStore[ID comparable] interface {
 	EventSaver
 	EventRetriever[ID]
-	EventSearcher
+	EventSearcher[ID]
 }
 
 // EventSaver represents an event store that can save events.
@@ -22,9 +22,9 @@ type EventRetriever[ID comparable] interface {
 }
 
 // EventSearcher represents an event store that can search for events.
-type EventSearcher interface {
+type EventSearcher[ID comparable] interface {
 	// Search searches for events in the event store that match the given criteria.
-	Search(ctx context.Context, criteria *SearchCriteriaOptions) ([]Event, error)
+	Search(ctx context.Context, criteria *SearchCriteriaOptions[ID]) ([]Event, error)
 }
 
 // RetrieveEventsOption represents an option for retrieving events.

@@ -2,25 +2,25 @@ package domain
 
 import "slices"
 
-type SearchCriteriaOptions struct {
-	aggregateIDs      []string
+type SearchCriteriaOptions[ID comparable] struct {
+	aggregateIDs      []ID
 	aggregateNames    []string
-	aggregateVersions []int
+	aggregateVersions []AggregateVersion
 }
 
-func (sc *SearchCriteriaOptions) AggregateIDs() []string {
+func (sc *SearchCriteriaOptions[ID]) AggregateIDs() []ID {
 	return sc.aggregateIDs
 }
 
-func (sc *SearchCriteriaOptions) AggregateNames() []string {
+func (sc *SearchCriteriaOptions[ID]) AggregateNames() []string {
 	return sc.aggregateNames
 }
 
-func (sc *SearchCriteriaOptions) AggregateVersions() []int {
+func (sc *SearchCriteriaOptions[ID]) AggregateVersions() []AggregateVersion {
 	return sc.aggregateVersions
 }
 
-func (sc *SearchCriteriaOptions) IsEmpty() bool {
+func (sc *SearchCriteriaOptions[ID]) IsEmpty() bool {
 	if sc == nil {
 		return true
 	}
@@ -30,39 +30,39 @@ func (sc *SearchCriteriaOptions) IsEmpty() bool {
 }
 
 // WithSearchAggregateIDs returns a search option that sets the aggregate ids to the search criteria.
-func (sc *SearchCriteriaOptions) WithSearchAggregateIDs(ids ...string) *SearchCriteriaOptions {
+func (sc *SearchCriteriaOptions[ID]) WithSearchAggregateIDs(ids ...ID) *SearchCriteriaOptions[ID] {
 	sc.aggregateIDs = ids
 	return sc
 }
 
 // WithSearchAggregateNames returns a search option that sets the aggregate names to the search criteria.
-func (sc *SearchCriteriaOptions) WithSearchAggregateNames(names ...string) *SearchCriteriaOptions {
+func (sc *SearchCriteriaOptions[ID]) WithSearchAggregateNames(names ...string) *SearchCriteriaOptions[ID] {
 	sc.aggregateNames = names
 	return sc
 }
 
 // WithSearchAggregateVersions returns a search option that sets the aggregate versions to the search criteria.
-func (sc *SearchCriteriaOptions) WithSearchAggregateVersions(versions ...int) *SearchCriteriaOptions {
+func (sc *SearchCriteriaOptions[ID]) WithSearchAggregateVersions(versions ...AggregateVersion) *SearchCriteriaOptions[ID] {
 	sc.aggregateVersions = versions
 	return sc
 }
 
 // Matches checks if the given aggregate matches the search criteria.
-func (sc *SearchCriteriaOptions) Matches(agg Aggregate[string]) bool {
+func (sc *SearchCriteriaOptions[ID]) Matches(agg Aggregate[ID]) bool {
 	if sc.IsEmpty() {
 		return true
 	}
 
-	if len(sc.aggregateIDs) > 0 && !contains(sc.aggregateIDs, agg.AggregateID()) {
+	if len(sc.aggregateIDs) > 0 && !slices.Contains(sc.aggregateIDs, agg.AggregateID()) {
 		return false
 	}
 
-	if len(sc.aggregateNames) > 0 && !contains(sc.aggregateNames, agg.AggregateName()) {
+	if len(sc.aggregateNames) > 0 && !slices.Contains(sc.aggregateNames, agg.AggregateName()) {
 		return false
 	}
 
-	if versionedAggregate, ok := agg.(VersionedAggregate[string]); ok {
-		if len(sc.aggregateVersions) > 0 && !contains(sc.aggregateVersions, int(versionedAggregate.AggregateVersion())) {
+	if versionedAggregate, ok := agg.(VersionedAggregate[ID]); ok {
+		if len(sc.aggregateVersions) > 0 && !slices.Contains(sc.aggregateVersions, versionedAggregate.AggregateVersion()) {
 			return false
 		}
 	}
@@ -70,14 +70,10 @@ func (sc *SearchCriteriaOptions) Matches(agg Aggregate[string]) bool {
 	return true
 }
 
-func contains[T comparable](slice []T, item T) bool {
-	return slices.Contains(slice, item)
-}
-
-func SearchCriteria() *SearchCriteriaOptions {
-	return &SearchCriteriaOptions{
-		aggregateIDs:      make([]string, 0),
+func SearchCriteria[ID comparable]() *SearchCriteriaOptions[ID] {
+	return &SearchCriteriaOptions[ID]{
+		aggregateIDs:      make([]ID, 0),
 		aggregateNames:    make([]string, 0),
-		aggregateVersions: make([]int, 0),
+		aggregateVersions: make([]AggregateVersion, 0),
 	}
 }

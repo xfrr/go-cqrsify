@@ -42,7 +42,7 @@ func NextEvent[T comparable](
 }
 
 // HandleEvent registers an event handler for the given event name on the aggregate.
-func HandleEvent[T EventSourcedAggregate[string], E any](
+func HandleEvent[ID comparable, T EventSourcedAggregate[ID], E any](
 	agg T,
 	eventName string,
 	handler func(agg T, e E) error,

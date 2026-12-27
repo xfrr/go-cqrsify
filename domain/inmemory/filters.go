@@ -18,7 +18,7 @@ func filterEventsUpToVersion(version domain.AggregateVersion, events []domain.Ev
 	return filtered
 }
 
-func filterEventsByAggregateIDs(aggIDs []string, events []domain.Event) []domain.Event {
+func filterEventsByAggregateIDs[ID comparable](aggIDs []ID, events []domain.Event) []domain.Event {
 	if len(aggIDs) == 0 {
 		return events
 	}
@@ -27,8 +27,8 @@ func filterEventsByAggregateIDs(aggIDs []string, events []domain.Event) []domain
 	for _, ev := range events {
 		aggregateRef := ev.AggregateRef()
 
-		aggID, _ := aggregateRef.ID().(string)
-		if slices.Contains(aggIDs, aggID) {
+		aggID, ok := aggregateRef.ID().(ID)
+		if ok && slices.Contains(aggIDs, aggID) {
 			filtered = append(filtered, ev)
 		}
 	}
@@ -52,14 +52,14 @@ func filterEventsByAggregateNames(aggNames []string, events []domain.Event) []do
 	return filtered
 }
 
-func filterAggregatesByVersions(aggVersions []int, aggregates []domain.EventSourcedAggregate[string]) []domain.EventSourcedAggregate[string] {
+func filterAggregatesByVersions[ID comparable](aggVersions []domain.AggregateVersion, aggregates []domain.EventSourcedAggregate[ID]) []domain.EventSourcedAggregate[ID] {
 	if len(aggVersions) == 0 {
 		return aggregates
 	}
 
-	filtered := make([]domain.EventSourcedAggregate[string], 0, len(aggregates))
+	filtered := make([]domain.EventSourcedAggregate[ID], 0, len(aggregates))
 	for _, agg := range aggregates {
-		if slices.Contains(aggVersions, int(agg.AggregateVersion())) {
+		if slices.Contains(aggVersions, agg.AggregateVersion()) {
 			filtered = append(filtered, agg)
 		}
 	}

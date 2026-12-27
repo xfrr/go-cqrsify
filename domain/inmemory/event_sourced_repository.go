@@ -10,35 +10,38 @@ import (
 	"github.com/xfrr/go-cqrsify/domain"
 )
 
-var _ domain.EventSourcedRepository[domain.EventSourcedAggregate[string], string] = (*EventSourcedAggregateRepository)(nil)
+var (
+	_ domain.EventSourcedRepository[domain.EventSourcedAggregate[string], string]           = (*EventSourcedAggregateRepository[string])(nil)
+	_ domain.SearchableEventSourcedRepository[domain.EventSourcedAggregate[string], string] = (*EventSourcedAggregateRepository[string])(nil)
+)
 
 var (
 	ErrInvalidAggregateEventID = errors.New("invalid aggregate event id")
 )
 
-type eventSourcedAggregateDTO struct {
-	id      string
+type eventSourcedAggregateDTO[ID comparable] struct {
+	id      ID
 	name    string
 	version int
 	events  []domain.Event
 }
 
-type EventSourcedAggregateRepository struct {
+type EventSourcedAggregateRepository[ID comparable] struct {
 	mu sync.RWMutex
 
-	dtosIndex map[string]*eventSourcedAggregateDTO
+	dtosIndex map[ID]*eventSourcedAggregateDTO[ID]
 	events    []domain.Event
 }
 
-func NewEventSourcedAggregateRepository() *EventSourcedAggregateRepository {
-	return &EventSourcedAggregateRepository{
+func NewEventSourcedAggregateRepository[ID comparable]() *EventSourcedAggregateRepository[ID] {
+	return &EventSourcedAggregateRepository[ID]{
 		mu:        sync.RWMutex{},
-		dtosIndex: make(map[string]*eventSourcedAggregateDTO),
+		dtosIndex: make(map[ID]*eventSourcedAggregateDTO[ID]),
 		events:    make([]domain.Event, 0),
 	}
 }
 
-func (repo *EventSourcedAggregateRepository) Exists(_ context.Context, agg domain.EventSourcedAggregate[string]) (bool, error) {
+func (repo *EventSourcedAggregateRepository[ID]) Exists(_ context.Context, agg domain.EventSourcedAggregate[ID]) (bool, error) {
 	repo.mu.RLock()
 	defer repo.mu.RUnlock()
 
@@ -46,7 +49,7 @@ func (repo *EventSourcedAggregateRepository) Exists(_ context.Context, agg domai
 	return ok, nil
 }
 
-func (repo *EventSourcedAggregateRepository) ExistsVersion(_ context.Context, agg domain.EventSourcedAggregate[string], version domain.AggregateVersion) (bool, error) {
+func (repo *EventSourcedAggregateRepository[ID]) ExistsVersion(_ context.Context, agg domain.EventSourcedAggregate[ID], version domain.AggregateVersion) (bool, error) {
 	repo.mu.RLock()
 	defer repo.mu.RUnlock()
 
@@ -55,14 +58,10 @@ func (repo *EventSourcedAggregateRepository) ExistsVersion(_ context.Context, ag
 		return false, nil
 	}
 
-	if dto.version < int(version) {
-		return false, nil
-	}
-
-	return true, nil
+	return dto.version >= int(version), nil
 }
 
-func (repo *EventSourcedAggregateRepository) Load(_ context.Context, agg domain.EventSourcedAggregate[string]) error {
+func (repo *EventSourcedAggregateRepository[ID]) Load(_ context.Context, agg domain.EventSourcedAggregate[ID]) error {
 	repo.mu.RLock()
 	defer repo.mu.RUnlock()
 
@@ -74,7 +73,7 @@ func (repo *EventSourcedAggregateRepository) Load(_ context.Context, agg domain.
 	return domain.RestoreAggregateFromHistory(agg, dto.events)
 }
 
-func (repo *EventSourcedAggregateRepository) LoadVersion(_ context.Context, agg domain.EventSourcedAggregate[string], version domain.AggregateVersion) error {
+func (repo *EventSourcedAggregateRepository[ID]) LoadVersion(_ context.Context, agg domain.EventSourcedAggregate[ID], version domain.AggregateVersion) error {
 	repo.mu.RLock()
 	defer repo.mu.RUnlock()
 
@@ -90,7 +89,7 @@ func (repo *EventSourcedAggregateRepository) LoadVersion(_ context.Context, agg 
 	return domain.RestoreAggregateFromHistory(agg, filterEventsUpToVersion(version, dto.events))
 }
 
-func (repo *EventSourcedAggregateRepository) Save(ctx context.Context, agg domain.EventSourcedAggregate[string]) error {
+func (repo *EventSourcedAggregateRepository[ID]) Save(ctx context.Context, agg domain.EventSourcedAggregate[ID]) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -101,14 +100,14 @@ func (repo *EventSourcedAggregateRepository) Save(ctx context.Context, agg domai
 	return repo.saveEvents(agg)
 }
 
-func (repo *EventSourcedAggregateRepository) saveEvents(agg domain.EventSourcedAggregate[string]) error {
+func (repo *EventSourcedAggregateRepository[ID]) saveEvents(agg domain.EventSourcedAggregate[ID]) error {
 	if agg == nil {
 		return domain.ErrNilAggregate
 	}
 
 	dto, ok := repo.dtosIndex[agg.AggregateID()]
 	if !ok {
-		dto = &eventSourcedAggregateDTO{
+		dto = &eventSourcedAggregateDTO[ID]{
 			id:      agg.AggregateID(),
 			name:    agg.AggregateName(),
 			version: 0,
@@ -151,7 +150,7 @@ func (repo *EventSourcedAggregateRepository) saveEvents(agg domain.EventSourcedA
 	return nil
 }
 
-func (repo *EventSourcedAggregateRepository) Search(_ context.Context, criteria *domain.SearchCriteriaOptions) ([]domain.EventSourcedAggregate[string], error) {
+func (repo *EventSourcedAggregateRepository[ID]) Search(_ context.Context, criteria *domain.SearchCriteriaOptions[ID]) ([]domain.EventSourcedAggregate[ID], error) {
 	repo.mu.RLock()
 	defer repo.mu.RUnlock()
 
@@ -161,19 +160,19 @@ func (repo *EventSourcedAggregateRepository) Search(_ context.Context, criteria 
 	}
 
 	if criteria == nil || criteria.IsEmpty() {
-		return getAggregates(events)
+		return getAggregates[ID](events)
 	}
 
 	events = filterEventsByAggregateIDs(criteria.AggregateIDs(), events)
 	events = filterEventsByAggregateNames(criteria.AggregateNames(), events)
-	aggregates, err := getAggregates(events)
+	aggregates, err := getAggregates[ID](events)
 	if err != nil {
 		return nil, err
 	}
 	return filterAggregatesByVersions(criteria.AggregateVersions(), aggregates), nil
 }
 
-func (repo *EventSourcedAggregateRepository) Delete(_ context.Context, agg domain.EventSourcedAggregate[string]) error {
+func (repo *EventSourcedAggregateRepository[ID]) Delete(_ context.Context, agg domain.EventSourcedAggregate[ID]) error {
 	repo.mu.Lock()
 	defer repo.mu.Unlock()
 
@@ -181,24 +180,24 @@ func (repo *EventSourcedAggregateRepository) Delete(_ context.Context, agg domai
 	return nil
 }
 
-func (repo *EventSourcedAggregateRepository) deleteAggregate(aggID string) {
+func (repo *EventSourcedAggregateRepository[ID]) deleteAggregate(aggID ID) {
 	repo.events = slices.DeleteFunc(repo.events, func(event domain.Event) bool {
 		ref := event.AggregateRef()
-		return ref != nil && ref.ID() == aggID
+		return ref != nil && ref.ID() == any(aggID)
 	})
 
 	delete(repo.dtosIndex, aggID)
 }
 
-func getAggregates(events []domain.Event) ([]domain.EventSourcedAggregate[string], error) {
+func getAggregates[ID comparable](events []domain.Event) ([]domain.EventSourcedAggregate[ID], error) {
 	var (
-		aggregates     = make([]domain.EventSourcedAggregate[string], 0)
-		aggregateIndex = make(map[string]domain.EventSourcedAggregate[string])
+		aggregates     = make([]domain.EventSourcedAggregate[ID], 0)
+		aggregateIndex = make(map[ID]domain.EventSourcedAggregate[ID])
 	)
 
 	for _, event := range events {
 		aggregateRef := event.AggregateRef()
-		aggregateID, ok := aggregateRef.ID().(string)
+		aggregateID, ok := aggregateRef.ID().(ID)
 		if !ok {
 			return nil, ErrInvalidAggregateEventID
 		}

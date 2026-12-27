@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	policy "github.com/xfrr/go-cqrsify/domain/policy"
+	"github.com/xfrr/go-cqrsify/domain/policy"
 )
 
 var _ policy.Policy[User] = (*AgeRestrictionPolicy)(nil)
@@ -39,7 +39,7 @@ type User struct {
 
 func main() {
 	// Create a new policy engine (optional)
-	policyEngine := policy.NewPolicyEngine[User]()
+	policyEngine := policy.NewEngine[User]()
 
 	// Create a new user age policy
 	agePolicy := newUserAgePolicy(18, 65)

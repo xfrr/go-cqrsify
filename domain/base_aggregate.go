@@ -4,6 +4,7 @@ import "github.com/xfrr/go-cqrsify/pkg/multierror"
 
 var (
 	_ EventCommitter = (*BaseAggregate[any])(nil)
+	_ EventApplier   = (*BaseAggregate[any])(nil)
 )
 
 // BaseAggregate implements the core functionality of an Aggregate.

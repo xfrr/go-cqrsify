@@ -38,19 +38,6 @@ func (e MultiValidationError) Unwrap() []error {
 	return errs
 }
 
-// UnWrap returns the first error if there's only one, nil if none, or itself if multiple.
-//
-// Deprecated: Use Unwrap instead.
-func (e MultiValidationError) UnWrap() error {
-	if len(e.Errors) == 0 {
-		return nil
-	}
-	if len(e.Errors) == 1 {
-		return e.Errors[0]
-	}
-	return e
-}
-
 func (e MultiValidationError) Error() string {
 	messages := make([]string, 0, len(e.Errors))
 	for _, err := range e.Errors {

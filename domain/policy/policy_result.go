@@ -1,4 +1,4 @@
-package domainpolicy
+package policy
 
 // Result represents the outcome of a policy evaluation
 type Result struct {

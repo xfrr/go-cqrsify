@@ -7,23 +7,26 @@ import (
 	"github.com/xfrr/go-cqrsify/domain"
 )
 
-var _ domain.Repository[domain.Aggregate[string], string] = (*BaseAggregateRepository)(nil)
-var _ domain.VersionedRepository[domain.VersionedAggregate[string], string] = (*BaseAggregateRepository)(nil)
+var (
+	_ domain.Repository[domain.Aggregate[string], string]                   = (*BaseAggregateRepository[domain.Aggregate[string], string])(nil)
+	_ domain.SearchableRepository[domain.Aggregate[string], string]         = (*BaseAggregateRepository[domain.Aggregate[string], string])(nil)
+	_ domain.VersionedRepository[domain.VersionedAggregate[string], string] = (*BaseAggregateRepository[domain.VersionedAggregate[string], string])(nil)
+)
 
-type BaseAggregateRepository struct {
+type BaseAggregateRepository[T domain.Aggregate[ID], ID comparable] struct {
 	mu              sync.RWMutex
-	aggregates      []domain.Aggregate[string]
-	aggregatesIndex map[string]domain.Aggregate[string]
+	aggregates      []T
+	aggregatesIndex map[ID]T
 }
 
-func NewBaseAggregateRepository() *BaseAggregateRepository {
-	return &BaseAggregateRepository{
-		aggregates:      make([]domain.Aggregate[string], 0),
-		aggregatesIndex: make(map[string]domain.Aggregate[string]),
+func NewBaseAggregateRepository[T domain.Aggregate[ID], ID comparable]() *BaseAggregateRepository[T, ID] {
+	return &BaseAggregateRepository[T, ID]{
+		aggregates:      make([]T, 0),
+		aggregatesIndex: make(map[ID]T),
 	}
 }
 
-func (repo *BaseAggregateRepository) Exists(_ context.Context, id string) (bool, error) {
+func (repo *BaseAggregateRepository[T, ID]) Exists(_ context.Context, id ID) (bool, error) {
 	repo.mu.RLock()
 	defer repo.mu.RUnlock()
 
@@ -31,7 +34,7 @@ func (repo *BaseAggregateRepository) Exists(_ context.Context, id string) (bool,
 	return exists, nil
 }
 
-func (repo *BaseAggregateRepository) Save(_ context.Context, agg domain.Aggregate[string]) error {
+func (repo *BaseAggregateRepository[T, ID]) Save(_ context.Context, agg T) error {
 	repo.mu.Lock()
 	defer repo.mu.Unlock()
 
@@ -51,7 +54,7 @@ func (repo *BaseAggregateRepository) Save(_ context.Context, agg domain.Aggregat
 }
 
 // Delete removes an aggregate by its instance.
-func (repo *BaseAggregateRepository) Delete(_ context.Context, agg domain.Aggregate[string]) error {
+func (repo *BaseAggregateRepository[T, ID]) Delete(_ context.Context, agg T) error {
 	repo.mu.Lock()
 	defer repo.mu.Unlock()
 
@@ -70,25 +73,26 @@ func (repo *BaseAggregateRepository) Delete(_ context.Context, agg domain.Aggreg
 	return nil
 }
 
-// Load retrieves an aggregate by its ID.
-func (repo *BaseAggregateRepository) Get(_ context.Context, id string) (domain.Aggregate[string], error) {
+// Get retrieves an aggregate by its ID.
+func (repo *BaseAggregateRepository[T, ID]) Get(_ context.Context, id ID) (T, error) {
 	repo.mu.RLock()
 	defer repo.mu.RUnlock()
 
 	loadedAgg, exists := repo.aggregatesIndex[id]
 	if !exists {
-		return nil, domain.NewNotFoundError(id)
+		var zero T
+		return zero, domain.NewNotFoundError(id)
 	}
 
 	return loadedAgg, nil
 }
 
 // Search retrieves aggregates based on the provided search criteria.
-func (repo *BaseAggregateRepository) Search(_ context.Context, criteria *domain.SearchCriteriaOptions) ([]domain.Aggregate[string], error) {
+func (repo *BaseAggregateRepository[T, ID]) Search(_ context.Context, criteria *domain.SearchCriteriaOptions[ID]) ([]T, error) {
 	repo.mu.RLock()
 	defer repo.mu.RUnlock()
 
-	var results []domain.Aggregate[string]
+	var results []T
 	for _, agg := range repo.aggregates {
 		if criteria.Matches(agg) {
 			results = append(results, agg)
@@ -97,7 +101,7 @@ func (repo *BaseAggregateRepository) Search(_ context.Context, criteria *domain.
 	return results, nil
 }
 
-func (repo *BaseAggregateRepository) ExistsVersion(_ context.Context, id string, version domain.AggregateVersion) (bool, error) {
+func (repo *BaseAggregateRepository[T, ID]) ExistsVersion(_ context.Context, id ID, version domain.AggregateVersion) (bool, error) {
 	repo.mu.RLock()
 	defer repo.mu.RUnlock()
 
@@ -106,35 +110,32 @@ func (repo *BaseAggregateRepository) ExistsVersion(_ context.Context, id string,
 		return false, nil
 	}
 
-	versionedAgg, ok := loadedAgg.(domain.VersionedAggregate[string])
+	versionedAgg, ok := any(loadedAgg).(domain.VersionedAggregate[ID])
 	if !ok {
 		return false, nil
 	}
 
-	if versionedAgg.AggregateVersion() < version {
-		return false, nil
-	}
-
-	return true, nil
+	return versionedAgg.AggregateVersion() >= version, nil
 }
 
-func (repo *BaseAggregateRepository) GetVersion(_ context.Context, id string, version domain.AggregateVersion) (domain.VersionedAggregate[string], error) {
+func (repo *BaseAggregateRepository[T, ID]) GetVersion(_ context.Context, id ID, version domain.AggregateVersion) (T, error) {
 	repo.mu.RLock()
 	defer repo.mu.RUnlock()
 
+	var zero T
 	loadedAgg, exists := repo.aggregatesIndex[id]
 	if !exists {
-		return nil, domain.NewNotFoundError(id)
+		return zero, domain.NewNotFoundError(id)
 	}
 
-	versionedAgg, ok := loadedAgg.(domain.VersionedAggregate[string])
+	versionedAgg, ok := any(loadedAgg).(domain.VersionedAggregate[ID])
 	if !ok {
-		return nil, domain.NewNotFoundError(id)
+		return zero, domain.NewNotFoundError(id)
 	}
 
 	if versionedAgg.AggregateVersion() < version {
-		return nil, domain.NewNotFoundError(id)
+		return zero, domain.NewNotFoundError(id)
 	}
 
-	return versionedAgg, nil
+	return loadedAgg, nil
 }

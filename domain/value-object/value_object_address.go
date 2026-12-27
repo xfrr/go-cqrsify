@@ -18,7 +18,6 @@ var (
 
 // Address value object
 type Address struct {
-	BaseValueObject
 	street  string
 	city    string
 	state   string

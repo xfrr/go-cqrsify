@@ -18,7 +18,6 @@ var (
 
 // Money value object
 type Money struct {
-	BaseValueObject
 	amountCents int64
 	currencyISO string
 }

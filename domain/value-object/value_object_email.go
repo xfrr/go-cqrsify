@@ -11,7 +11,6 @@ var emailRegex = regexp.MustCompile(`^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]
 
 // Email value object
 type Email struct {
-	BaseValueObject
 	value string
 }
 

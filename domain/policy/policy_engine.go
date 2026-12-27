@@ -1,4 +1,4 @@
-package domainpolicy
+package policy
 
 import (
 	"context"
@@ -10,22 +10,22 @@ import (
 // ErrPolicyNotFound is returned when a requested policy is not registered in the engine.
 var ErrPolicyNotFound = errors.New("policy not found")
 
-// PolicyEngine manages and evaluates policies.
-type PolicyEngine[T any] struct {
+// Engine manages and evaluates policies.
+type Engine[T any] struct {
 	mu       sync.RWMutex
 	policies map[string]Policy[T]
 	order    []string
 }
 
-// NewPolicyEngine creates a new policy engine.
-func NewPolicyEngine[T any]() *PolicyEngine[T] {
-	return &PolicyEngine[T]{
+// NewEngine creates a new policy engine.
+func NewEngine[T any]() *Engine[T] {
+	return &Engine[T]{
 		policies: make(map[string]Policy[T]),
 	}
 }
 
 // Register registers a new policy. Nil policies are ignored.
-func (pe *PolicyEngine[T]) Register(policy Policy[T]) {
+func (pe *Engine[T]) Register(policy Policy[T]) {
 	if policy == nil {
 		return
 	}
@@ -41,7 +41,7 @@ func (pe *PolicyEngine[T]) Register(policy Policy[T]) {
 }
 
 // Evaluate evaluates a specific policy by name.
-func (pe *PolicyEngine[T]) Evaluate(ctx context.Context, policyName string, subject T) (Result, error) {
+func (pe *Engine[T]) Evaluate(ctx context.Context, policyName string, subject T) (Result, error) {
 	pe.mu.RLock()
 	policy, exists := pe.policies[policyName]
 	pe.mu.RUnlock()
@@ -53,7 +53,7 @@ func (pe *PolicyEngine[T]) Evaluate(ctx context.Context, policyName string, subj
 }
 
 // EvaluateAll evaluates all registered policies with AND logic in registration order.
-func (pe *PolicyEngine[T]) EvaluateAll(ctx context.Context, subject T) Result {
+func (pe *Engine[T]) EvaluateAll(ctx context.Context, subject T) Result {
 	pe.mu.RLock()
 	if len(pe.order) == 0 {
 		pe.mu.RUnlock()
@@ -71,7 +71,7 @@ func (pe *PolicyEngine[T]) EvaluateAll(ctx context.Context, subject T) Result {
 }
 
 // GetPolicyNames returns all registered policy names in registration order.
-func (pe *PolicyEngine[T]) GetPolicyNames() []string {
+func (pe *Engine[T]) GetPolicyNames() []string {
 	pe.mu.RLock()
 	defer pe.mu.RUnlock()
 

@@ -25,7 +25,6 @@ var AllGenderTypes = []GenderType{
 }
 
 type Gender struct {
-	BaseValueObject
 	value GenderType
 }
 
@@ -70,8 +69,7 @@ func (g Gender) Validate() error {
 // NewGender creates a new Gender value object.
 func NewGender(value GenderType) (Gender, error) {
 	g := Gender{
-		BaseValueObject: BaseValueObject{},
-		value:           value,
+		value: value,
 	}
 	if err := g.Validate(); err != nil {
 		return Gender{}, err

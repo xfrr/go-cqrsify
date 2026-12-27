@@ -1,4 +1,4 @@
-package domainpolicy
+package policy
 
 import "context"
 

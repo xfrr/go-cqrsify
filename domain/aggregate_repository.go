@@ -27,7 +27,7 @@ type Repository[T Aggregate[ID], ID comparable] interface {
 // VersionedRepository is the interface that wraps the basic methods for managing the
 // lifecycle of an aggregate with versioning support.
 type VersionedRepository[T VersionedAggregate[ID], ID comparable] interface {
-	Repository[Aggregate[ID], ID]
+	Repository[T, ID]
 
 	// GetVersion retrieves an aggregate by its ID and version.
 	GetVersion(context.Context, ID, AggregateVersion) (T, error)
@@ -42,7 +42,7 @@ type SearchableRepository[T Aggregate[ID], ID comparable] interface {
 	Repository[T, ID]
 
 	// Search loads all the aggregates from the repository that match the given options.
-	Search(context.Context, *SearchCriteriaOptions) ([]T, error)
+	Search(context.Context, *SearchCriteriaOptions[ID]) ([]T, error)
 }
 
 // EventSourcedRepository is the interface that wraps the basic methods for managing the
@@ -64,7 +64,7 @@ type SearchableEventSourcedRepository[T EventSourcedAggregate[ID], ID comparable
 	EventSourcedRepository[T, ID]
 
 	// Search loads all the aggregates from the repository that match the given options.
-	Search(context.Context, *SearchCriteriaOptions) ([]T, error)
+	Search(context.Context, *SearchCriteriaOptions[ID]) ([]T, error)
 }
 
 // NotFoundError is returned when an aggregate is not found in the repository.

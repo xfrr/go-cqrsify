@@ -15,8 +15,6 @@ var (
 
 // Coordinates value object
 type Coordinates struct {
-	BaseValueObject
-
 	latitude  float64
 	longitude float64
 }

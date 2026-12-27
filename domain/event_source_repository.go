@@ -7,18 +7,44 @@ import (
 	"slices"
 )
 
-var _ EventSourcedRepository[EventSourcedAggregate[any], any] = (*EventSourceRepository[any])(nil)
+var _ SearchableEventSourcedRepository[EventSourcedAggregate[any], any] = (*EventSourceRepository[any])(nil)
+
+// AggregateFactory constructs an EventSourcedAggregate instance for hydration during Search.
+type AggregateFactory[ID comparable] func(id ID, name string) EventSourcedAggregate[ID]
+
+// EventSourceRepositoryOption configures an EventSourceRepository.
+type EventSourceRepositoryOption[ID comparable] func(*EventSourceRepository[ID])
+
+// WithAggregateFactory sets a custom aggregate factory used by Search to hydrate concrete aggregates.
+func WithAggregateFactory[ID comparable](factory AggregateFactory[ID]) EventSourceRepositoryOption[ID] {
+	return func(r *EventSourceRepository[ID]) {
+		if factory != nil {
+			r.aggregateFactory = factory
+		}
+	}
+}
 
 // EventSourceRepository represents a repository that provides access to an EventStore.
 type EventSourceRepository[ID comparable] struct {
-	eventStore EventStore[ID]
+	eventStore       EventStore[ID]
+	aggregateFactory AggregateFactory[ID]
 }
 
 // NewEventSourceRepository creates a new EventSourceRepository with the given EventStore.
-func NewEventSourceRepository[ID comparable](eventStore EventStore[ID]) *EventSourceRepository[ID] {
-	return &EventSourceRepository[ID]{
+func NewEventSourceRepository[ID comparable](
+	eventStore EventStore[ID],
+	opts ...EventSourceRepositoryOption[ID],
+) *EventSourceRepository[ID] {
+	repo := &EventSourceRepository[ID]{
 		eventStore: eventStore,
+		aggregateFactory: func(id ID, name string) EventSourcedAggregate[ID] {
+			return NewAggregate(id, name)
+		},
 	}
+	for _, opt := range opts {
+		opt(repo)
+	}
+	return repo
 }
 
 func (e *EventSourceRepository[ID]) Exists(ctx context.Context, agg EventSourcedAggregate[ID]) (bool, error) {
@@ -100,7 +126,7 @@ func (e *EventSourceRepository[ID]) Save(ctx context.Context, agg EventSourcedAg
 
 func (e *EventSourceRepository[ID]) Search(
 	ctx context.Context,
-	opts *SearchCriteriaOptions,
+	opts *SearchCriteriaOptions[ID],
 ) ([]EventSourcedAggregate[ID], error) {
 	events, err := e.eventStore.Search(ctx, opts)
 	if err != nil {
@@ -134,7 +160,7 @@ func (e *EventSourceRepository[ID]) Search(
 		})
 
 		firstEvent := evts[0]
-		agg := NewAggregate(id, firstEvent.AggregateRef().Name())
+		agg := e.aggregateFactory(id, firstEvent.AggregateRef().Name())
 
 		if restoreErr := RestoreAggregateFromHistory(agg, evts); restoreErr != nil {
 			return nil, fmt.Errorf("could not restore aggregate from history: %w", restoreErr)

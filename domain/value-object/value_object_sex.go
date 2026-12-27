@@ -55,7 +55,6 @@ var AllSexTypes = []SexType{
 // by which most organisms are classified on the basis
 // of their reproductive organs and functions.
 type Sex struct {
-	BaseValueObject
 	value SexType
 }
 
@@ -100,8 +99,7 @@ func (s Sex) Validate() error {
 // NewSex creates a new Sex value object.
 func NewSex(value SexType) (Sex, error) {
 	s := Sex{
-		BaseValueObject: BaseValueObject{},
-		value:           value,
+		value: value,
 	}
 	if err := s.Validate(); err != nil {
 		return Sex{}, err

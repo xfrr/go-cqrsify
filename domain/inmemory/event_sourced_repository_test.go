@@ -14,12 +14,12 @@ import (
 )
 
 func TestNewRepository(t *testing.T) {
-	sut := inmemory.NewEventSourcedAggregateRepository()
+	sut := inmemory.NewEventSourcedAggregateRepository[string]()
 	require.NotNil(t, sut, "NewInMemory() should not return nil")
 }
 
 func TestInMemory_Delete(t *testing.T) {
-	sut := inmemory.NewEventSourcedAggregateRepository()
+	sut := inmemory.NewEventSourcedAggregateRepository[string]()
 	ctx := context.Background()
 
 	agg := domain.NewAggregate("1", "test")
@@ -46,14 +46,14 @@ func TestInMemory_Delete(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, exists)
 
-	aggs, err := sut.Search(ctx, domain.SearchCriteria())
+	aggs, err := sut.Search(ctx, domain.SearchCriteria[string]())
 	require.NoError(t, err)
 	require.Len(t, aggs, 1)
 	require.Equal(t, "2", aggs[0].AggregateID())
 }
 
 func TestInMemory_Exists(t *testing.T) {
-	sut := inmemory.NewEventSourcedAggregateRepository()
+	sut := inmemory.NewEventSourcedAggregateRepository[string]()
 	ctx := context.Background()
 
 	agg := domain.NewAggregate("1", "test")
@@ -69,7 +69,7 @@ func TestInMemory_Exists(t *testing.T) {
 }
 
 func TestInMemory_ExistsVersion(t *testing.T) {
-	sut := inmemory.NewEventSourcedAggregateRepository()
+	sut := inmemory.NewEventSourcedAggregateRepository[string]()
 	ctx := context.Background()
 
 	agg := domain.NewAggregate("1", "test")
@@ -86,7 +86,7 @@ func TestInMemory_ExistsVersion(t *testing.T) {
 }
 
 func TestInMemory_Load(t *testing.T) {
-	sut := inmemory.NewEventSourcedAggregateRepository()
+	sut := inmemory.NewEventSourcedAggregateRepository[string]()
 	ctx := context.Background()
 
 	agg := domain.NewAggregate("1", "test")
@@ -112,7 +112,7 @@ func TestInMemory_Load(t *testing.T) {
 }
 
 func TestInMemory_LoadVersion(t *testing.T) {
-	sut := inmemory.NewEventSourcedAggregateRepository()
+	sut := inmemory.NewEventSourcedAggregateRepository[string]()
 	ctx := context.Background()
 
 	agg := domain.NewAggregate("1", "test")
@@ -147,7 +147,7 @@ func TestInMemory_Search(t *testing.T) {
 	)
 
 	t.Run("should return all aggregates when no criteria is provided", func(t *testing.T) {
-		aggs, err := sut.Search(ctx, domain.SearchCriteria())
+		aggs, err := sut.Search(ctx, domain.SearchCriteria[string]())
 		require.NoError(t, err, "Search() error = %v, want nil", err)
 
 		expectedN := 3
@@ -156,7 +156,7 @@ func TestInMemory_Search(t *testing.T) {
 
 	t.Run("should return aggregates with provided ids", func(t *testing.T) {
 		ids := []string{"id-1", "id-2"}
-		aggs, err := sut.Search(ctx, domain.SearchCriteria().WithSearchAggregateIDs(ids...))
+		aggs, err := sut.Search(ctx, domain.SearchCriteria[string]().WithSearchAggregateIDs(ids...))
 		require.NoError(t, err, "Search() error = %v, want nil", err)
 
 		expectedN := 2
@@ -170,7 +170,7 @@ func TestInMemory_Search(t *testing.T) {
 
 	t.Run("should return aggregates with provided names", func(t *testing.T) {
 		names := []string{"test-1", "test-2"}
-		aggs, err := sut.Search(ctx, domain.SearchCriteria().WithSearchAggregateNames(names...))
+		aggs, err := sut.Search(ctx, domain.SearchCriteria[string]().WithSearchAggregateNames(names...))
 		require.NoError(t, err, "Search() error = %v, want nil", err)
 
 		expectedN := 2
@@ -183,8 +183,8 @@ func TestInMemory_Search(t *testing.T) {
 	})
 
 	t.Run("should return aggregates with provided versions", func(t *testing.T) {
-		version := 1
-		aggs, err := sut.Search(ctx, domain.SearchCriteria().WithSearchAggregateVersions(version))
+		version := domain.AggregateVersion(1)
+		aggs, err := sut.Search(ctx, domain.SearchCriteria[string]().WithSearchAggregateVersions(version))
 		require.NoError(t, err, "Search() error = %v, want nil", err)
 
 		expectedN := 3
@@ -194,12 +194,12 @@ func TestInMemory_Search(t *testing.T) {
 		for _, agg := range aggs {
 			versionedAgg, ok := agg.(domain.VersionedAggregate[string])
 			require.True(t, ok, "expected aggregate to be versioned, got %T", agg)
-			require.Equal(t, domain.AggregateVersion(expectedV), versionedAgg.AggregateVersion(), "expected aggregate version to be %d, got %d", expectedV, versionedAgg.AggregateVersion())
+			require.Equal(t, expectedV, versionedAgg.AggregateVersion(), "expected aggregate version to be %d, got %d", expectedV, versionedAgg.AggregateVersion())
 		}
 	})
 
 	t.Run("should return aggregates with version greater than 1", func(t *testing.T) {
-		repo := inmemory.NewEventSourcedAggregateRepository()
+		repo := inmemory.NewEventSourcedAggregateRepository[string]()
 		aggV1 := domain.NewAggregate("id-v1", "order")
 		require.NoError(t, domain.NextEvent(aggV1, domain.NewEvent("created", domain.CreateEventAggregateRef(aggV1))))
 		require.NoError(t, repo.Save(ctx, aggV1))
@@ -209,7 +209,7 @@ func TestInMemory_Search(t *testing.T) {
 		require.NoError(t, domain.NextEvent(aggV2, domain.NewEvent("updated", domain.CreateEventAggregateRef(aggV2))))
 		require.NoError(t, repo.Save(ctx, aggV2))
 
-		aggs, err := repo.Search(ctx, domain.SearchCriteria().WithSearchAggregateVersions(2))
+		aggs, err := repo.Search(ctx, domain.SearchCriteria[string]().WithSearchAggregateVersions(2))
 		require.NoError(t, err)
 		require.Len(t, aggs, 1)
 		require.Equal(t, "id-v2", aggs[0].AggregateID())
@@ -218,7 +218,7 @@ func TestInMemory_Search(t *testing.T) {
 }
 
 func TestInMemory_Save(t *testing.T) {
-	sut := inmemory.NewEventSourcedAggregateRepository()
+	sut := inmemory.NewEventSourcedAggregateRepository[string]()
 	ctx := context.Background()
 
 	agg := domain.NewAggregate("1", "test")
@@ -237,7 +237,7 @@ func TestInMemory_Save(t *testing.T) {
 	})
 
 	t.Run("returns ErrConcurrencyConflict on stale version write", func(t *testing.T) {
-		repo := inmemory.NewEventSourcedAggregateRepository()
+		repo := inmemory.NewEventSourcedAggregateRepository[string]()
 		initial := domain.NewAggregate("agg-1", "order")
 		require.NoError(t, domain.NextEvent(initial, domain.NewEvent("created", domain.CreateEventAggregateRef(initial))))
 		require.NoError(t, repo.Save(ctx, initial))
@@ -256,7 +256,7 @@ func TestInMemory_Save(t *testing.T) {
 	})
 
 	t.Run("allows only one concurrent writer on same version", func(t *testing.T) {
-		repo := inmemory.NewEventSourcedAggregateRepository()
+		repo := inmemory.NewEventSourcedAggregateRepository[string]()
 		initial := domain.NewAggregate("agg-race", "order")
 		require.NoError(t, domain.NextEvent(initial, domain.NewEvent("created", domain.CreateEventAggregateRef(initial))))
 		require.NoError(t, repo.Save(ctx, initial))
@@ -295,15 +295,32 @@ func TestInMemory_Save(t *testing.T) {
 	})
 
 	t.Run("Load returns ErrNotFound with aggregate ID", func(t *testing.T) {
-		repo := inmemory.NewEventSourcedAggregateRepository()
+		repo := inmemory.NewEventSourcedAggregateRepository[string]()
 		loadErr := repo.Load(ctx, domain.NewAggregate("missing-42", "order"))
 		require.ErrorIs(t, loadErr, domain.ErrNotFound)
 		require.Contains(t, loadErr.Error(), "missing-42")
 	})
+
+	t.Run("supports non-string comparable aggregate IDs", func(t *testing.T) {
+		repo := inmemory.NewEventSourcedAggregateRepository[int]()
+		intAgg := domain.NewAggregate(101, "numeric-order")
+		require.NoError(t, domain.NextEvent(intAgg, domain.NewEvent("created", domain.CreateEventAggregateRef(intAgg))))
+		require.NoError(t, repo.Save(ctx, intAgg))
+
+		aggs, searchErr := repo.Search(ctx, domain.SearchCriteria[int]().WithSearchAggregateIDs(101))
+		require.NoError(t, searchErr)
+		require.Len(t, aggs, 1)
+		require.Equal(t, 101, aggs[0].AggregateID())
+
+		require.NoError(t, repo.Delete(ctx, intAgg))
+		exists, existsErr := repo.Exists(ctx, intAgg)
+		require.NoError(t, existsErr)
+		require.False(t, exists)
+	})
 }
 
-func newEventSourcedAggregateRepositoryWithAggregates(t *testing.T, aggregates ...domain.EventSourcedAggregate[string]) *inmemory.EventSourcedAggregateRepository {
-	repo := inmemory.NewEventSourcedAggregateRepository()
+func newEventSourcedAggregateRepositoryWithAggregates(t *testing.T, aggregates ...domain.EventSourcedAggregate[string]) *inmemory.EventSourcedAggregateRepository[string] {
+	repo := inmemory.NewEventSourcedAggregateRepository[string]()
 	for _, agg := range aggregates {
 		evt := domain.NewEvent(
 			"test.name",

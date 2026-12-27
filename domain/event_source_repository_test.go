@@ -38,7 +38,7 @@ func (s *stubEventStore) RetrieveMany(_ context.Context, _ string, opts ...domai
 	return s.retrieveEvts, nil
 }
 
-func (s *stubEventStore) Search(_ context.Context, _ *domain.SearchCriteriaOptions) ([]domain.Event, error) {
+func (s *stubEventStore) Search(_ context.Context, _ *domain.SearchCriteriaOptions[string]) ([]domain.Event, error) {
 	if s.searchErr != nil {
 		return nil, s.searchErr
 	}
@@ -215,7 +215,7 @@ func TestEventSourceRepository_Search(t *testing.T) {
 	t.Run("returns nil when search yields no events", func(t *testing.T) {
 		repo := domain.NewEventSourceRepository[string](&stubEventStore{})
 
-		aggs, err := repo.Search(ctx, domain.SearchCriteria())
+		aggs, err := repo.Search(ctx, domain.SearchCriteria[string]())
 		require.NoError(t, err)
 		require.Nil(t, aggs)
 	})
@@ -224,7 +224,7 @@ func TestEventSourceRepository_Search(t *testing.T) {
 		searchErr := errors.New("search failed")
 		repo := domain.NewEventSourceRepository[string](&stubEventStore{searchErr: searchErr})
 
-		_, err := repo.Search(ctx, domain.SearchCriteria())
+		_, err := repo.Search(ctx, domain.SearchCriteria[string]())
 		require.ErrorIs(t, err, searchErr)
 	})
 
@@ -236,11 +236,39 @@ func TestEventSourceRepository_Search(t *testing.T) {
 			searchEvents: []domain.Event{evt2, evt1},
 		})
 
-		aggs, err := repo.Search(ctx, domain.SearchCriteria())
+		aggs, err := repo.Search(ctx, domain.SearchCriteria[string]())
 		require.NoError(t, err)
 		require.Len(t, aggs, 1)
 		require.Equal(t, "agg-1", aggs[0].AggregateID())
 		require.Equal(t, domain.AggregateVersion(2), aggs[0].AggregateVersion())
+	})
+
+	t.Run("uses custom aggregate factory to hydrate concrete aggregates", func(t *testing.T) {
+		type customOrder struct {
+			*domain.BaseAggregate[string]
+			applied int
+		}
+
+		evt1 := domain.NewEvent("order.created", domain.NewEventAggregateReference("agg-1", "Order", 1))
+		repo := domain.NewEventSourceRepository[string](
+			&stubEventStore{searchEvents: []domain.Event{evt1}},
+			domain.WithAggregateFactory(func(id, name string) domain.EventSourcedAggregate[string] {
+				order := &customOrder{BaseAggregate: domain.NewAggregate(id, name)}
+				order.HandleEvent("order.created", func(_ domain.Event) error {
+					order.applied++
+					return nil
+				})
+				return order
+			}),
+		)
+
+		aggs, err := repo.Search(ctx, domain.SearchCriteria[string]())
+		require.NoError(t, err)
+		require.Len(t, aggs, 1)
+
+		order, ok := aggs[0].(*customOrder)
+		require.True(t, ok)
+		require.Equal(t, 1, order.applied)
 	})
 
 	t.Run("returns error on nil event", func(t *testing.T) {
@@ -248,7 +276,7 @@ func TestEventSourceRepository_Search(t *testing.T) {
 			searchEvents: []domain.Event{nil},
 		})
 
-		_, err := repo.Search(ctx, domain.SearchCriteria())
+		_, err := repo.Search(ctx, domain.SearchCriteria[string]())
 		require.ErrorIs(t, err, domain.ErrNilEvent)
 	})
 
@@ -258,7 +286,7 @@ func TestEventSourceRepository_Search(t *testing.T) {
 			searchEvents: []domain.Event{evt},
 		})
 
-		_, err := repo.Search(ctx, domain.SearchCriteria())
+		_, err := repo.Search(ctx, domain.SearchCriteria[string]())
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "nil aggregate reference")
 	})
@@ -269,7 +297,7 @@ func TestEventSourceRepository_Search(t *testing.T) {
 			searchEvents: []domain.Event{evt},
 		})
 
-		_, err := repo.Search(ctx, domain.SearchCriteria())
+		_, err := repo.Search(ctx, domain.SearchCriteria[string]())
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "invalid aggregate ID type")
 	})

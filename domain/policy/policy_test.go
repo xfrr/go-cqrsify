@@ -1,4 +1,4 @@
-package domainpolicy_test
+package policy_test
 
 import (
 	"context"
@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	policy "github.com/xfrr/go-cqrsify/domain/policy"
+	"github.com/xfrr/go-cqrsify/domain/policy"
 )
 
 type User struct {
@@ -153,7 +153,7 @@ func TestCompositePolicy(t *testing.T) {
 }
 
 func TestPolicyEngine(t *testing.T) {
-	engine := policy.NewPolicyEngine[User]()
+	engine := policy.NewEngine[User]()
 	agePolicy := newAgePolicy(18)
 	activePolicy := newActiveUserPolicy()
 
@@ -194,7 +194,7 @@ func TestPolicyEngine(t *testing.T) {
 	})
 
 	t.Run("EvaluateAll with no policies", func(t *testing.T) {
-		emptyEngine := policy.NewPolicyEngine[User]()
+		emptyEngine := policy.NewEngine[User]()
 		user := User{}
 		result := emptyEngine.EvaluateAll(context.Background(), user)
 
@@ -209,13 +209,13 @@ func TestPolicyEngine(t *testing.T) {
 	})
 
 	t.Run("Register ignores nil policy", func(t *testing.T) {
-		e := policy.NewPolicyEngine[User]()
+		e := policy.NewEngine[User]()
 		e.Register(nil)
 		require.Empty(t, e.GetPolicyNames())
 	})
 
 	t.Run("EvaluateAll is deterministic in registration order", func(t *testing.T) {
-		e := policy.NewPolicyEngine[User]()
+		e := policy.NewEngine[User]()
 		e.Register(newAgePolicy(18))
 		e.Register(newActiveUserPolicy())
 
@@ -228,7 +228,7 @@ func TestPolicyEngine(t *testing.T) {
 	})
 
 	t.Run("Concurrent Register and Evaluate are race-free", func(_ *testing.T) {
-		e := policy.NewPolicyEngine[User]()
+		e := policy.NewEngine[User]()
 		e.Register(newAgePolicy(18))
 
 		var wg sync.WaitGroup
@@ -355,7 +355,7 @@ func TestMockPolicy(t *testing.T) {
 
 func TestPolicyEngineIntegration(t *testing.T) {
 	t.Run("Complex policy evaluation scenario", func(t *testing.T) {
-		engine := policy.NewPolicyEngine[User]()
+		engine := policy.NewEngine[User]()
 
 		// Register multiple policies
 		engine.Register(newAgePolicy(21))
@@ -411,7 +411,7 @@ func BenchmarkCompositePolicyEvaluation(b *testing.B) {
 }
 
 func BenchmarkPolicyEngine(b *testing.B) {
-	engine := policy.NewPolicyEngine[User]()
+	engine := policy.NewEngine[User]()
 	engine.Register(newAgePolicy(18))
 	engine.Register(newActiveUserPolicy())
 
