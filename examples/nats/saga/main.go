@@ -127,13 +127,13 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		return fmt.Errorf("create consumer: %w", err)
 	}
 
-	unsub, err := cmdConsumer.SubscribeWithReply(ctx, newCommandRoutedHandler())
+	cmdBus := messagingnats.NewJetStreamCommandBus(publisher, cmdConsumer)
+	unsub, err := cmdBus.SubscribeWithReply(ctx, newCommandRoutedHandler())
 	if err != nil {
 		return fmt.Errorf("subscribe command router: %w", err)
 	}
 	defer func() { _ = unsub() }()
 
-	cmdBus := messagingnats.NewJetStreamCommandBus(publisher, cmdConsumer)
 	def, err := buildCheckoutDefinition(cmdBus)
 	if err != nil {
 		return fmt.Errorf("build saga definition: %w", err)

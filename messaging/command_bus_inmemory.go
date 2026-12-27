@@ -15,7 +15,7 @@ type InMemoryCommandBus struct {
 	bus *InMemoryMessageBus
 }
 
-func NewInMemoryCommandBus(optFns ...MessageBusConfigConfiger) *InMemoryCommandBus {
+func NewInMemoryCommandBus(optFns ...MessageBusOption) *InMemoryCommandBus {
 	return &InMemoryCommandBus{
 		bus: NewInMemoryMessageBus(optFns...),
 	}

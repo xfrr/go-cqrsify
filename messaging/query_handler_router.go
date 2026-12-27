@@ -1,6 +1,6 @@
 package messaging
 
-import "context"
+var _ MessageHandlerWithReply[Query, QueryReply] = (*QueryHandlerTypedRouter)(nil)
 
 // QueryHandlerTypedRouter routes queries to handlers with reply based on query type.
 type QueryHandlerTypedRouter struct {
@@ -14,21 +14,4 @@ func NewQueryHandlerTypedRouter() *QueryHandlerTypedRouter {
 			byType: make(map[string][]MessageHandlerWithReply[Query, QueryReply]),
 		},
 	}
-}
-
-func (r *QueryHandlerTypedRouter) Handle(ctx context.Context, msg Message) (MessageReply, error) {
-	qry, ok := msg.(Query)
-	if !ok {
-		return nil, InvalidMessageTypeError{
-			Expected: "Query",
-			Actual:   msg.MessageType(),
-		}
-	}
-
-	msgReply, err := r.MessageHandlerWithReplyTypedRouter.Handle(ctx, qry)
-	if err != nil {
-		return nil, err
-	}
-
-	return msgReply, nil
 }

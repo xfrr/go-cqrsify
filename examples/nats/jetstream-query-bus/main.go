@@ -172,7 +172,7 @@ func newQueryBus(
 		panic(err)
 	}
 
-	queryBus := messagingnats.NewJetstreamQueryBus(publisher, consumer)
+	queryBus := messagingnats.NewJetStreamQueryBus(publisher, consumer)
 	return queryBus, cleanup, nil
 }
 

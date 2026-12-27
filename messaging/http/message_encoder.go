@@ -70,7 +70,7 @@ func (r *MessageEncoderRegistry) Get(msgType string) (*MessageEncoder, error) {
 
 // RegisterSingleDocumentMessageEncoder registers a JSON:API single document encoder for the given message type.
 // If an encoder for the same message type and encoding already exists, an error is returned.
-func RegisterSingleDocumentMessageEncoder[T messaging.Message, A messaging.Message](
+func RegisterSingleDocumentMessageEncoder[T messaging.Message, A any](
 	handler *MessageWithReplyHandler,
 	msgType string,
 	encodeFunc func(context.Context, T) (apix.SingleDocument[A], error),

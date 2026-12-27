@@ -53,9 +53,9 @@ func main() {
 	queryBus := messaging.NewInMemoryQueryBus(
 		messaging.ConfigureInMemoryMessageBusSubjects(sampleQueryType),
 		messaging.ConfigureInMemoryMessageBusErrorHandler(
-			func(messageType string, err error) {
-				fmt.Printf("Error handling message of type %s: %v\n", messageType, err)
-			},
+			messaging.ErrorHandlerFunc(func(msg messaging.Message, err error) {
+				fmt.Printf("Error handling message of type %s: %v\n", msg.MessageType(), err)
+			}),
 		),
 	)
 

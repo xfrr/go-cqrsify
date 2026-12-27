@@ -111,7 +111,7 @@ func TestPubSubConsumerConfig_QueueGroup(t *testing.T) {
 func TestJetStreamPublisher_GetMessageTTL(t *testing.T) {
 	t.Parallel()
 
-	p := &JetstreamMessagePublisher{
+	p := &JetStreamMessagePublisher{
 		cfg: NewJetStreamMessagePublisherConfig(
 			WithJetStreamPublishStreamTTL(10*time.Second),
 			WithJetStreamPublishMessageTTL("fast.msg", 2*time.Second),

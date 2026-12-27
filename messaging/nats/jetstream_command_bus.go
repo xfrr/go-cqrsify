@@ -16,10 +16,10 @@ type JetStreamCommandBus struct {
 }
 
 func NewJetStreamCommandBus(
-	publisher *JetstreamMessagePublisher,
+	publisher *JetStreamMessagePublisher,
 	consumer *JetStreamMessageConsumer[jetstream.ConsumerConfig],
 ) JetStreamCommandBus {
-	jmb := NewJetstreamMessageBus(publisher, consumer)
+	jmb := NewJetStreamMessageBus(publisher, consumer)
 	return JetStreamCommandBus{
 		JetStreamMessageBus: jmb,
 	}

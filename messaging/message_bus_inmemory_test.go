@@ -195,10 +195,10 @@ func (s *InMemoryMessageBusTestSuite) TestNewMessageBus_SubscribeAndPublish_Work
 	const subject = "test.message.type.5"
 
 	errCh := make(chan error, 1)
-	errHandler := func(messageType string, err error) {
-		s.Require().Equal(subject, messageType)
+	errHandler := messaging.ErrorHandlerFunc(func(msg messaging.Message, err error) {
+		s.Require().Equal(subject, msg.MessageType())
 		errCh <- err
-	}
+	})
 
 	bus := messaging.NewInMemoryMessageBus(
 		messaging.ConfigureInMemoryMessageBusSubjects(subject),

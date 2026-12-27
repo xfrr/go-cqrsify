@@ -12,7 +12,7 @@ type InMemoryQueryBus struct {
 	bus *InMemoryMessageBus
 }
 
-func NewInMemoryQueryBus(optFns ...MessageBusConfigConfiger) *InMemoryQueryBus {
+func NewInMemoryQueryBus(optFns ...MessageBusOption) *InMemoryQueryBus {
 	return &InMemoryQueryBus{
 		bus: NewInMemoryMessageBus(optFns...),
 	}

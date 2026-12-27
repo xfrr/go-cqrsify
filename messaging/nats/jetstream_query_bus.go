@@ -7,27 +7,27 @@ import (
 	"github.com/xfrr/go-cqrsify/messaging"
 )
 
-var _ messaging.QueryBus = (*JetstreamQueryBus)(nil)
+var _ messaging.QueryBus = (*JetStreamQueryBus)(nil)
 
-type JetstreamQueryBus struct {
+type JetStreamQueryBus struct {
 	JetStreamMessageBus
 }
 
-func NewJetstreamQueryBus(
-	publisher *JetstreamMessagePublisher,
+func NewJetStreamQueryBus(
+	publisher *JetStreamMessagePublisher,
 	consumer *JetStreamMessageConsumer[jetstream.ConsumerConfig],
-) JetstreamQueryBus {
-	jmb := NewJetstreamMessageBus(publisher, consumer)
-	return JetstreamQueryBus{
+) JetStreamQueryBus {
+	jmb := NewJetStreamMessageBus(publisher, consumer)
+	return JetStreamQueryBus{
 		JetStreamMessageBus: jmb,
 	}
 }
 
-func (p JetstreamQueryBus) Request(ctx context.Context, query messaging.Query) (messaging.Message, error) {
+func (p JetStreamQueryBus) Request(ctx context.Context, query messaging.Query) (messaging.Message, error) {
 	return p.PublishRequest(ctx, query)
 }
 
-func (p JetstreamQueryBus) Subscribe(ctx context.Context, h messaging.MessageHandlerWithReply[messaging.Query, messaging.QueryReply]) (messaging.UnsubscribeFunc, error) {
+func (p JetStreamQueryBus) Subscribe(ctx context.Context, h messaging.MessageHandlerWithReply[messaging.Query, messaging.QueryReply]) (messaging.UnsubscribeFunc, error) {
 	wrappedHandler := messaging.MessageHandlerWithReplyFn[messaging.Message, messaging.QueryReply](func(ctx context.Context, msg messaging.Message) (messaging.QueryReply, error) {
 		query, ok := msg.(messaging.Query)
 		if !ok {

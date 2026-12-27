@@ -12,7 +12,7 @@ type InMemoryEventBus struct {
 	bus *InMemoryMessageBus
 }
 
-func NewInMemoryEventBus(optFns ...MessageBusConfigConfiger) *InMemoryEventBus {
+func NewInMemoryEventBus(optFns ...MessageBusOption) *InMemoryEventBus {
 	return &InMemoryEventBus{
 		bus: NewInMemoryMessageBus(optFns...),
 	}

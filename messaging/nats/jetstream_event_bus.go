@@ -9,22 +9,22 @@ import (
 
 var _ messaging.MessageBus = (*JetStreamMessageBus)(nil)
 
-type JetstreamEventBus struct {
+type JetStreamEventBus struct {
 	JetStreamMessageBus
 }
 
 func NewJetStreamEventBus(
-	publisher *JetstreamMessagePublisher,
+	publisher *JetStreamMessagePublisher,
 	consumer *JetStreamMessageConsumer[jetstream.ConsumerConfig],
-) JetstreamEventBus {
-	jmb := NewJetstreamMessageBus(publisher, consumer)
-	return JetstreamEventBus{
+) JetStreamEventBus {
+	jmb := NewJetStreamMessageBus(publisher, consumer)
+	return JetStreamEventBus{
 		JetStreamMessageBus: jmb,
 	}
 }
 
 // Publish implements messaging.MessageBus.
-func (p JetstreamEventBus) Publish(ctx context.Context, events ...messaging.Event) error {
+func (p JetStreamEventBus) Publish(ctx context.Context, events ...messaging.Event) error {
 	msgs := make([]messaging.Message, len(events))
 	for i, e := range events {
 		msgs[i] = e
@@ -33,7 +33,7 @@ func (p JetstreamEventBus) Publish(ctx context.Context, events ...messaging.Even
 }
 
 // Subscribe implements messaging.MessageBus.
-func (p JetstreamEventBus) Subscribe(ctx context.Context, handler messaging.MessageHandler[messaging.Event]) (messaging.UnsubscribeFunc, error) {
+func (p JetStreamEventBus) Subscribe(ctx context.Context, handler messaging.MessageHandler[messaging.Event]) (messaging.UnsubscribeFunc, error) {
 	wrappedHandler := messaging.MessageHandlerFn[messaging.Message](func(ctx context.Context, msg messaging.Message) error {
 		event, ok := msg.(messaging.Event)
 		if !ok {

@@ -11,10 +11,10 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 )
 
-var _ messaging.MessagePublisher = (*JetstreamMessagePublisher)(nil)
+var _ messaging.MessagePublisher = (*JetStreamMessagePublisher)(nil)
 
-// JetstreamMessagePublisher is a publisher that uses NATS JetStream.
-type JetstreamMessagePublisher struct {
+// JetStreamMessagePublisher is a publisher that uses NATS JetStream.
+type JetStreamMessagePublisher struct {
 	streamName string
 	js         jetstream.JetStream
 	cfg        JetStreamMessagePublisherConfig
@@ -24,14 +24,14 @@ func NewJetStreamMessagePublisher(
 	js jetstream.JetStream,
 	streamName string,
 	opts ...JetStreamMessagePublisherConfiger,
-) (*JetstreamMessagePublisher, error) {
+) (*JetStreamMessagePublisher, error) {
 	if err := validateInputs(js, streamName); err != nil {
 		return nil, err
 	}
 
 	cfg := NewJetStreamMessagePublisherConfig(opts...)
 
-	p := &JetstreamMessagePublisher{
+	p := &JetStreamMessagePublisher{
 		streamName: streamName,
 		js:         js,
 		cfg:        cfg,
@@ -40,7 +40,7 @@ func NewJetStreamMessagePublisher(
 }
 
 // Publish implements messaging.MessageBus.
-func (p *JetstreamMessagePublisher) Publish(ctx context.Context, msg ...messaging.Message) error {
+func (p *JetStreamMessagePublisher) Publish(ctx context.Context, msg ...messaging.Message) error {
 	for _, m := range msg {
 		data, err := p.cfg.Serializer.Serialize(m)
 		if err != nil {
@@ -86,7 +86,7 @@ func (p *JetstreamMessagePublisher) Publish(ctx context.Context, msg ...messagin
 }
 
 // PublishRequest sends a request message and waits for a single reply.
-func (p *JetstreamMessagePublisher) PublishRequest(ctx context.Context, msg messaging.Message) (messaging.Message, error) {
+func (p *JetStreamMessagePublisher) PublishRequest(ctx context.Context, msg messaging.Message) (messaging.Message, error) {
 	msgSubject := p.cfg.SubjectBuilder.Build(msg)
 	if msgSubject == "" {
 		return nil, fmt.Errorf("no subject configured for message type '%s'", msg.MessageType())
@@ -215,7 +215,7 @@ func (p *JetstreamMessagePublisher) PublishRequest(ctx context.Context, msg mess
 	return reply, nil
 }
 
-func (p *JetstreamMessagePublisher) getRetryAttempts(_ messaging.Message) int {
+func (p *JetStreamMessagePublisher) getRetryAttempts(_ messaging.Message) int {
 	// TODO: make it configurable per message type if needed
 	if p.cfg.RetryAttempts > 0 {
 		return p.cfg.RetryAttempts
@@ -224,7 +224,7 @@ func (p *JetstreamMessagePublisher) getRetryAttempts(_ messaging.Message) int {
 	return defaultPublishRetryAttempts
 }
 
-func (p *JetstreamMessagePublisher) getRetryWaitDuration(_ messaging.Message) time.Duration {
+func (p *JetStreamMessagePublisher) getRetryWaitDuration(_ messaging.Message) time.Duration {
 	// TODO: make it configurable per message type if needed
 	if p.cfg.RetryDelay > 0 {
 		return p.cfg.RetryDelay
@@ -235,7 +235,7 @@ func (p *JetstreamMessagePublisher) getRetryWaitDuration(_ messaging.Message) ti
 
 // Determine the effective TTL for the message.
 // If both StreamTTL and MessageTTL are set, the shorter duration takes precedence.
-func (p *JetstreamMessagePublisher) getMessageTTL(m messaging.Message) time.Duration {
+func (p *JetStreamMessagePublisher) getMessageTTL(m messaging.Message) time.Duration {
 	if len(p.cfg.MessageTTLMapping) == 0 {
 		return p.cfg.StreamTTL
 	}

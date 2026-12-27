@@ -199,3 +199,31 @@ func TestDefaultErrorHandlerAndErrorTypes(t *testing.T) {
 	require.Contains(t, (messaging.InvalidMessageTypeError{Expected: "A", Actual: "B"}).Error(), "expected \"A\"")
 	require.Contains(t, (messaging.NoHandlersForMessageError{MessageType: "foo"}).Error(), "foo")
 }
+
+func TestBaseTypes_StrictIsolation(t *testing.T) {
+	t.Parallel()
+
+	var cmdMsg messaging.Message = messaging.NewBaseCommand("cmd.x")
+	_, isCmd := cmdMsg.(messaging.Command)
+	_, isEvt := cmdMsg.(messaging.Event)
+	_, isQry := cmdMsg.(messaging.Query)
+	require.True(t, isCmd)
+	require.False(t, isEvt, "BaseCommand must not satisfy Event")
+	require.False(t, isQry, "BaseCommand must not satisfy Query")
+
+	var evtMsg messaging.Message = messaging.NewBaseEvent("evt.x")
+	_, isCmd = evtMsg.(messaging.Command)
+	_, isEvt = evtMsg.(messaging.Event)
+	_, isQry = evtMsg.(messaging.Query)
+	require.False(t, isCmd, "BaseEvent must not satisfy Command")
+	require.True(t, isEvt)
+	require.False(t, isQry, "BaseEvent must not satisfy Query")
+
+	var qryMsg messaging.Message = messaging.NewBaseQuery("qry.x")
+	_, isCmd = qryMsg.(messaging.Command)
+	_, isEvt = qryMsg.(messaging.Event)
+	_, isQry = qryMsg.(messaging.Query)
+	require.False(t, isCmd, "BaseQuery must not satisfy Command")
+	require.False(t, isEvt, "BaseQuery must not satisfy Event")
+	require.True(t, isQry)
+}

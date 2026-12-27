@@ -61,7 +61,7 @@ type replyEnvelope struct {
 	replyCh chan MessageReply
 }
 
-func NewInMemoryMessageBus(optFns ...MessageBusConfigConfiger) *InMemoryMessageBus {
+func NewInMemoryMessageBus(optFns ...MessageBusOption) *InMemoryMessageBus {
 	cfg := MessageBusConfig{
 		AsyncWorkers: 0,
 		QueueSize:    defaultQueueSize,
@@ -204,7 +204,7 @@ func (b *InMemoryMessageBus) PublishRequest(ctx context.Context, msg Message) (M
 func (b *InMemoryMessageBus) deliverSync(ctx context.Context, h MessageHandler[Message], msg Message) error {
 	if err := b.wrap(h).Handle(ctx, msg); err != nil {
 		if b.opts.ErrorHandler != nil {
-			b.opts.ErrorHandler(msg.MessageType(), err)
+			b.opts.ErrorHandler.Handle(msg, err)
 			return nil
 		}
 		return err
@@ -320,7 +320,7 @@ func (b *InMemoryMessageBus) addWorker(id int) {
 		for q := range b.queue {
 			h := b.wrap(q.h)
 			if err := h.Handle(q.ctx, q.msg); err != nil && b.opts.ErrorHandler != nil {
-				b.opts.ErrorHandler(q.msg.MessageType(), err)
+				b.opts.ErrorHandler.Handle(q.msg, err)
 			}
 		}
 	})

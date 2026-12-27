@@ -126,6 +126,19 @@ func TestCommandAndQueryHandlers_WrappersAndGinServers(t *testing.T) {
 
 	qryBus := messaging.NewInMemoryQueryBus(messaging.ConfigureInMemoryMessageBusSubjects("get.item"))
 	qryHandler := messaginghttp.NewQueryHandler(qryBus)
+
+	// Verify RegisterSingleDocumentMessageEncoder accepts arbitrary DTO attributes (A any).
+	type itemDTO struct {
+		Title string `json:"title"`
+	}
+	require.NoError(t, messaginghttp.RegisterSingleDocumentMessageEncoder(
+		qryHandler,
+		"get.item.reply",
+		func(_ context.Context, r testQueryReplyMsg) (apix.SingleDocument[itemDTO], error) {
+			return apix.NewSingleDocument("item", r.MessageID(), itemDTO{Title: r.Name}), nil
+		},
+	))
+
 	qrySrv := messaginghttp.NewQueryGINServer(qryHandler, gin.New())
 	require.NoError(t, qrySrv.Shutdown(t.Context()))
 	require.NoError(t, qrySrv.Close())

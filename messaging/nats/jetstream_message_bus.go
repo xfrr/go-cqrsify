@@ -18,16 +18,16 @@ var _ messaging.MessageBus = (*JetStreamMessageBus)(nil)
 // JetStreamMessageBus is a NATS-based implementation of the MessageBus interface.
 // It provides methods for publishing and subscribing to messages using NATS JetStream as the underlying message bus.
 type JetStreamMessageBus struct {
-	*JetstreamMessagePublisher
+	*JetStreamMessagePublisher
 	*JetStreamMessageConsumer[jetstream.ConsumerConfig]
 }
 
-func NewJetstreamMessageBus(
-	publisher *JetstreamMessagePublisher,
+func NewJetStreamMessageBus(
+	publisher *JetStreamMessagePublisher,
 	consumer *JetStreamMessageConsumer[jetstream.ConsumerConfig],
 ) JetStreamMessageBus {
 	return JetStreamMessageBus{
-		JetstreamMessagePublisher: publisher,
+		JetStreamMessagePublisher: publisher,
 		JetStreamMessageConsumer:  consumer,
 	}
 }

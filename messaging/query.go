@@ -16,7 +16,9 @@ func WithQueryID(queryID string) BaseQueryModifier {
 }
 
 // BaseQuery provides a basic implementation of the Query interface.
-type BaseQuery = BaseMessage
+type BaseQuery struct {
+	BaseMessage
+}
 
 func (q BaseQuery) QueryID() string {
 	return q.id
@@ -24,20 +26,24 @@ func (q BaseQuery) QueryID() string {
 
 // NewBaseQuery creates a new BaseQuery with the given name and payload.
 func NewBaseQuery(queryType string, modifiers ...BaseQueryModifier) BaseQuery {
-	return NewMessage(
-		queryType,
-		modifiers...,
-	)
+	return BaseQuery{
+		BaseMessage: NewMessage(
+			queryType,
+			modifiers...,
+		),
+	}
 }
 
 // NewQueryFromJSON creates a BaseQuery from a JSONMessage.
 func NewQueryFromJSON[P any](jsonMsg JSONMessage[P]) BaseQuery {
 	return BaseQuery{
-		id:        jsonMsg.ID,
-		_type:     jsonMsg.Type,
-		schema:    jsonMsg.SchemaURI,
-		source:    jsonMsg.Source,
-		timestamp: jsonMsg.Timestamp,
-		metadata:  jsonMsg.Metadata,
+		BaseMessage: BaseMessage{
+			id:        jsonMsg.ID,
+			_type:     jsonMsg.Type,
+			schema:    jsonMsg.SchemaURI,
+			source:    jsonMsg.Source,
+			timestamp: jsonMsg.Timestamp,
+			metadata:  jsonMsg.Metadata,
+		},
 	}
 }
