@@ -28,19 +28,22 @@ func InstancesSchemaSQL(table string) string {
 	idxName := "idx_" + replaceDot(tbl) + "_name_status_updated"
 	return fmt.Sprintf(`
 CREATE TABLE IF NOT EXISTS %s (
-	id                 TEXT PRIMARY KEY,
-	name               TEXT NOT NULL,
-	definition_version INTEGER NOT NULL DEFAULT 0,
-	status             TEXT NOT NULL,
-	current_step       INTEGER NOT NULL DEFAULT 0,
-	revision           INTEGER NOT NULL DEFAULT 0,
-	failure_reason     TEXT NOT NULL DEFAULT '',
-	input              JSONB NOT NULL DEFAULT '{}'::jsonb,
-	state              JSONB NULL,
-	steps              JSONB NOT NULL DEFAULT '[]'::jsonb,
-	metadata           JSONB NOT NULL DEFAULT '{}'::jsonb,
-	created_at         TIMESTAMPTZ NOT NULL,
-	updated_at         TIMESTAMPTZ NOT NULL
+	id                   TEXT PRIMARY KEY,
+	name                 TEXT NOT NULL,
+	definition_version   INTEGER NOT NULL DEFAULT 0,
+	status               TEXT NOT NULL,
+	current_step         INTEGER NOT NULL DEFAULT 0,
+	revision             INTEGER NOT NULL DEFAULT 0,
+	failure_reason       TEXT NOT NULL DEFAULT '',
+	input                JSONB NOT NULL DEFAULT '{}'::jsonb,
+	state                JSONB NULL,
+	steps                JSONB NOT NULL DEFAULT '[]'::jsonb,
+	metadata             JSONB NOT NULL DEFAULT '{}'::jsonb,
+	next_retry_at        TIMESTAMPTZ NULL,
+	wait_correlation_key TEXT NOT NULL DEFAULT '',
+	wait_deadline        TIMESTAMPTZ NULL,
+	created_at           TIMESTAMPTZ NOT NULL,
+	updated_at           TIMESTAMPTZ NOT NULL
 );
 CREATE INDEX IF NOT EXISTS %s ON %s (name, status, updated_at);
 `, tbl, idxName, tbl)

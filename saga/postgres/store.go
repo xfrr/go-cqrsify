@@ -81,8 +81,8 @@ func (s *Store) Create(ctx context.Context, inst *saga.Instance) error {
 	query := fmt.Sprintf(`
 INSERT INTO %s (
 	id, name, definition_version, status, current_step, revision, failure_reason,
-	input, state, steps, metadata, created_at, updated_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+	input, state, steps, metadata, next_retry_at, wait_correlation_key, wait_deadline, created_at, updated_at
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 ON CONFLICT (id) DO NOTHING
 `, s.table)
 
@@ -98,6 +98,9 @@ ON CONFLICT (id) DO NOTHING
 		stateBytes(inst.State),
 		stepsJSON,
 		metaJSON,
+		nullableTime(inst.NextRetryAt),
+		inst.WaitCorrelationKey,
+		nullableTime(inst.WaitDeadline),
 		inst.CreatedAt,
 		inst.UpdatedAt,
 	)
@@ -118,7 +121,7 @@ ON CONFLICT (id) DO NOTHING
 func (s *Store) Load(ctx context.Context, id string) (*saga.Instance, error) {
 	query := fmt.Sprintf(`
 SELECT id, name, definition_version, status, current_step, revision, failure_reason,
-       input, state, steps, metadata, created_at, updated_at
+       input, state, steps, metadata, next_retry_at, wait_correlation_key, wait_deadline, created_at, updated_at
 FROM %s
 WHERE id = $1
 `, s.table)
@@ -154,8 +157,11 @@ SET status = $2,
     state = $6,
     steps = $7,
     metadata = $8,
-    updated_at = $9
-WHERE id = $1 AND revision = $10
+    next_retry_at = $9,
+    wait_correlation_key = $10,
+    wait_deadline = $11,
+    updated_at = $12
+WHERE id = $1 AND revision = $13
 `, s.table)
 
 	res, err := s.db.ExecContext(ctx, query,
@@ -167,6 +173,9 @@ WHERE id = $1 AND revision = $10
 		stateBytes(inst.State),
 		stepsJSON,
 		metaJSON,
+		nullableTime(inst.NextRetryAt),
+		inst.WaitCorrelationKey,
+		nullableTime(inst.WaitDeadline),
 		inst.UpdatedAt,
 		inst.Revision,
 	)
@@ -221,7 +230,7 @@ func (s *Store) List(ctx context.Context, filter saga.ListFilter) ([]*saga.Insta
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, `SELECT id, name, definition_version, status, current_step, revision, failure_reason, input, state, steps, metadata, created_at, updated_at FROM %s`, s.table)
+	fmt.Fprintf(&b, `SELECT id, name, definition_version, status, current_step, revision, failure_reason, input, state, steps, metadata, next_retry_at, wait_correlation_key, wait_deadline, created_at, updated_at FROM %s`, s.table)
 	if len(clauses) > 0 {
 		b.WriteString(" WHERE ")
 		b.WriteString(strings.Join(clauses, " AND "))
@@ -255,17 +264,18 @@ func (s *Store) FindRecoverable(ctx context.Context, name string, staleBefore ti
 
 	staleStatuses := fmt.Sprintf("'%s', '%s', '%s', '%s'",
 		saga.StatusRunning, saga.StatusCompensating, saga.StatusFailed, saga.StatusCancelled)
+	waitingClause := fmt.Sprintf("(status = '%s' AND ((next_retry_at IS NOT NULL AND next_retry_at <= NOW()) OR (wait_deadline IS NOT NULL AND wait_deadline <= NOW())))", saga.StatusWaiting)
 	if staleBefore.IsZero() {
-		clauses = append(clauses, fmt.Sprintf("(status = '%s' OR status IN (%s))", saga.StatusPending, staleStatuses))
+		clauses = append(clauses, fmt.Sprintf("(status = '%s' OR %s OR status IN (%s))", saga.StatusPending, waitingClause, staleStatuses))
 	} else {
-		clauses = append(clauses, fmt.Sprintf("(status = '%s' OR (status IN (%s) AND updated_at <= $%d))",
-			saga.StatusPending, staleStatuses, argIdx))
+		clauses = append(clauses, fmt.Sprintf("(status = '%s' OR %s OR (status IN (%s) AND updated_at <= $%d))",
+			saga.StatusPending, waitingClause, staleStatuses, argIdx))
 		args = append(args, staleBefore)
 		argIdx++
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, `SELECT id, name, definition_version, status, current_step, revision, failure_reason, input, state, steps, metadata, created_at, updated_at FROM %s WHERE %s ORDER BY updated_at ASC, id ASC`,
+	fmt.Fprintf(&b, `SELECT id, name, definition_version, status, current_step, revision, failure_reason, input, state, steps, metadata, next_retry_at, wait_correlation_key, wait_deadline, created_at, updated_at FROM %s WHERE %s ORDER BY updated_at ASC, id ASC`,
 		s.table, strings.Join(clauses, " AND "))
 	if limit > 0 {
 		fmt.Fprintf(&b, " LIMIT $%d", argIdx)
@@ -305,12 +315,14 @@ type rowScanner interface {
 
 func scanInstance(scanner rowScanner) (*saga.Instance, error) {
 	var (
-		inst      saga.Instance
-		statusStr string
-		inputRaw  []byte
-		stateRaw  []byte
-		stepsRaw  []byte
-		metaRaw   []byte
+		inst         saga.Instance
+		statusStr    string
+		inputRaw     []byte
+		stateRaw     []byte
+		stepsRaw     []byte
+		metaRaw      []byte
+		nextRetryAt  sql.NullTime
+		waitDeadline sql.NullTime
 	)
 
 	if err := scanner.Scan(
@@ -325,6 +337,9 @@ func scanInstance(scanner rowScanner) (*saga.Instance, error) {
 		&stateRaw,
 		&stepsRaw,
 		&metaRaw,
+		&nextRetryAt,
+		&inst.WaitCorrelationKey,
+		&waitDeadline,
 		&inst.CreatedAt,
 		&inst.UpdatedAt,
 	); err != nil {
@@ -332,6 +347,12 @@ func scanInstance(scanner rowScanner) (*saga.Instance, error) {
 	}
 
 	inst.Status = saga.Status(statusStr)
+	if nextRetryAt.Valid {
+		inst.NextRetryAt = nextRetryAt.Time
+	}
+	if waitDeadline.Valid {
+		inst.WaitDeadline = waitDeadline.Time
+	}
 
 	if len(inputRaw) > 0 && string(inputRaw) != "null" {
 		if err := json.Unmarshal(inputRaw, &inst.Input); err != nil {
@@ -353,6 +374,13 @@ func scanInstance(scanner rowScanner) (*saga.Instance, error) {
 	}
 
 	return &inst, nil
+}
+
+func nullableTime(t time.Time) any {
+	if t.IsZero() {
+		return nil
+	}
+	return t
 }
 
 func stateBytes(raw json.RawMessage) any {

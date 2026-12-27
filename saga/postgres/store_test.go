@@ -26,19 +26,22 @@ type fakePGState struct {
 }
 
 type fakeInstanceRow struct {
-	id                string
-	name              string
-	definitionVersion int64
-	status            string
-	currentStep       int64
-	revision          int64
-	failureReason     string
-	input             []byte
-	state             []byte
-	steps             []byte
-	metadata          []byte
-	createdAt         time.Time
-	updatedAt         time.Time
+	id                 string
+	name               string
+	definitionVersion  int64
+	status             string
+	currentStep        int64
+	revision           int64
+	failureReason      string
+	input              []byte
+	state              []byte
+	steps              []byte
+	metadata           []byte
+	nextRetryAt        any
+	waitCorrelationKey string
+	waitDeadline       any
+	createdAt          time.Time
+	updatedAt          time.Time
 }
 
 type fakeLockRow struct {
@@ -107,25 +110,28 @@ func (c *fakePGConn) ExecContext(_ context.Context, query string, args []driver.
 			stateBytes = cloneBytes(args[8].Value.([]byte))
 		}
 		c.state.instances[id] = &fakeInstanceRow{
-			id:                id,
-			name:              args[1].Value.(string),
-			definitionVersion: args[2].Value.(int64),
-			status:            args[3].Value.(string),
-			currentStep:       args[4].Value.(int64),
-			revision:          args[5].Value.(int64),
-			failureReason:     args[6].Value.(string),
-			input:             cloneBytes(args[7].Value.([]byte)),
-			state:             stateBytes,
-			steps:             cloneBytes(args[9].Value.([]byte)),
-			metadata:          cloneBytes(args[10].Value.([]byte)),
-			createdAt:         args[11].Value.(time.Time),
-			updatedAt:         args[12].Value.(time.Time),
+			id:                 id,
+			name:               args[1].Value.(string),
+			definitionVersion:  args[2].Value.(int64),
+			status:             args[3].Value.(string),
+			currentStep:        args[4].Value.(int64),
+			revision:           args[5].Value.(int64),
+			failureReason:      args[6].Value.(string),
+			input:              cloneBytes(args[7].Value.([]byte)),
+			state:              stateBytes,
+			steps:              cloneBytes(args[9].Value.([]byte)),
+			metadata:           cloneBytes(args[10].Value.([]byte)),
+			nextRetryAt:        args[11].Value,
+			waitCorrelationKey: args[12].Value.(string),
+			waitDeadline:       args[13].Value,
+			createdAt:          args[14].Value.(time.Time),
+			updatedAt:          args[15].Value.(time.Time),
 		}
 		return driver.RowsAffected(1), nil
 
 	case strings.HasPrefix(q, "UPDATE") && strings.Contains(q, "revision = revision + 1"):
 		id := args[0].Value.(string)
-		expectedRev := args[9].Value.(int64)
+		expectedRev := args[12].Value.(int64)
 		row, ok := c.state.instances[id]
 		if !ok || row.revision != expectedRev {
 			return driver.RowsAffected(0), nil
@@ -142,7 +148,10 @@ func (c *fakePGConn) ExecContext(_ context.Context, query string, args []driver.
 		row.state = stateBytes
 		row.steps = cloneBytes(args[6].Value.([]byte))
 		row.metadata = cloneBytes(args[7].Value.([]byte))
-		row.updatedAt = args[8].Value.(time.Time)
+		row.nextRetryAt = args[8].Value
+		row.waitCorrelationKey = args[9].Value.(string)
+		row.waitDeadline = args[10].Value
+		row.updatedAt = args[11].Value.(time.Time)
 		return driver.RowsAffected(1), nil
 
 	case strings.HasPrefix(q, "INSERT INTO") && strings.Contains(q, "ON CONFLICT (lock_key) DO UPDATE"):
@@ -291,13 +300,14 @@ func (c *fakePGConn) QueryContext(_ context.Context, query string, args []driver
 
 var instanceCols = []string{
 	"id", "name", "definition_version", "status", "current_step", "revision", "failure_reason",
-	"input", "state", "steps", "metadata", "created_at", "updated_at",
+	"input", "state", "steps", "metadata", "next_retry_at", "wait_correlation_key", "wait_deadline", "created_at", "updated_at",
 }
 
 func instanceRowValues(r *fakeInstanceRow) []driver.Value {
 	return []driver.Value{
 		r.id, r.name, r.definitionVersion, r.status, r.currentStep, r.revision, r.failureReason,
 		cloneBytes(r.input), cloneBytes(r.state), cloneBytes(r.steps), cloneBytes(r.metadata),
+		r.nextRetryAt, r.waitCorrelationKey, r.waitDeadline,
 		r.createdAt, r.updatedAt,
 	}
 }
