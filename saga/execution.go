@@ -34,6 +34,71 @@ func (e *Execution) Set(key string, v any) {
 	e.StepData[key] = v
 }
 
+// StepDataByName returns the stored data map of any step in the saga instance by step name.
+func (e *Execution) StepDataByName(stepName string) (map[string]any, bool) {
+	if e.Instance == nil {
+		return nil, false
+	}
+	for i := range e.Instance.Steps {
+		if e.Instance.Steps[i].Name == stepName {
+			return e.Instance.Steps[i].Data, true
+		}
+	}
+	return nil, false
+}
+
+// GetStepValue reads a single key from a named step's data map.
+func (e *Execution) GetStepValue(stepName, key string) (any, bool) {
+	data, ok := e.StepDataByName(stepName)
+	if !ok || data == nil {
+		return nil, false
+	}
+	v, exists := data[key]
+	return v, exists
+}
+
+// GetAs reads a typed value from the current step's data map.
+func GetAs[T any](e *Execution, key string) (T, bool) {
+	var zero T
+	if e == nil {
+		return zero, false
+	}
+	v, ok := e.Get(key)
+	if !ok {
+		return zero, false
+	}
+	typed, ok := v.(T)
+	return typed, ok
+}
+
+// GetInputAs reads a typed value from the saga instance's Input map.
+func GetInputAs[T any](e *Execution, key string) (T, bool) {
+	var zero T
+	if e == nil || e.Instance == nil || e.Instance.Input == nil {
+		return zero, false
+	}
+	v, ok := e.Instance.Input[key]
+	if !ok {
+		return zero, false
+	}
+	typed, ok := v.(T)
+	return typed, ok
+}
+
+// GetStepValueAs reads a typed value from a previous (or named) step's data map.
+func GetStepValueAs[T any](e *Execution, stepName, key string) (T, bool) {
+	var zero T
+	if e == nil {
+		return zero, false
+	}
+	v, ok := e.GetStepValue(stepName, key)
+	if !ok {
+		return zero, false
+	}
+	typed, ok := v.(T)
+	return typed, ok
+}
+
 // IdempotencyKey computes the idempotency token for the current step action if defined.
 func (e *Execution) IdempotencyKey() string {
 	step := e.Def.Steps[e.StepIndex]

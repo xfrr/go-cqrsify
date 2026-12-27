@@ -2,6 +2,7 @@ package saga
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -31,6 +32,7 @@ var (
 	ErrNotFound                     = errors.New("not found")
 	ErrInvalidDefinition            = errors.New("invalid saga definition")
 	ErrCompensationDeadlineExceeded = errors.New("compensation deadline exceeded")
+	ErrDefinitionVersionMismatch    = errors.New("saga definition version mismatch")
 )
 
 type StepAction func(ctx context.Context, ex *Execution) error
@@ -49,8 +51,9 @@ type Step struct {
 }
 
 type Definition struct {
-	Name  string
-	Steps []Step
+	Name    string
+	Version int // optional definition version for safe evolution (0 = unversioned)
+	Steps   []Step
 }
 
 // Validate checks that the saga definition is structurally valid.
@@ -96,17 +99,19 @@ type StepState struct {
 }
 
 type Instance struct {
-	ID            string
-	Name          string
-	Input         map[string]any
-	Status        Status
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
-	Current       int // index of next step to run, 0..len(Steps)
-	Revision      int // optimistic concurrency control
-	FailureReason string
-	Steps         []StepState
-	Metadata      map[string]string
+	ID                string
+	Name              string
+	DefinitionVersion int
+	Input             map[string]any
+	State             json.RawMessage // optional serialized shared saga state (used by TypedCoordinator[T])
+	Status            Status
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+	Current           int // index of next step to run, 0..len(Steps)
+	Revision          int // optimistic concurrency control
+	FailureReason     string
+	Steps             []StepState
+	Metadata          map[string]string
 }
 
 func (si *Instance) IncrementRevision() { si.Revision++ }

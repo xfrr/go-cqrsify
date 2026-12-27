@@ -154,6 +154,10 @@ func cloneInstance(in Instance) Instance {
 		out.Steps[i] = cp
 	}
 	out.Input = cloneAnyMap(in.Input)
+	if in.State != nil {
+		out.State = make([]byte, len(in.State))
+		copy(out.State, in.State)
+	}
 	out.Metadata = cloneStringMap(in.Metadata)
 	return out
 }

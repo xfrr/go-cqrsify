@@ -250,3 +250,36 @@ func RemotePayloadFromJSONDecoder(msg messaging.JSONMessage[RemotePayloadData]) 
 func RemoteResultFromJSONDecoder(msg messaging.JSONMessage[RemoteResultData]) (messaging.Message, error) {
 	return NewRemoteResultFromJSON(msg), nil
 }
+
+// RegisterRemoteSubjects registers JSON encoders and decoders for all action, compensation,
+// result (".result"), and error (".error") message types defined in subjects.
+// Either serializer or deserializer may be nil if only one direction is needed.
+func RegisterRemoteSubjects(
+	serializer *messaging.JSONSerializer,
+	deserializer *messaging.JSONDeserializer,
+	subjects ...RemoteSubjects,
+) {
+	register := func(subject string) {
+		if strings.TrimSpace(subject) == "" {
+			return
+		}
+		resultType := subject + ".result"
+		errorType := subject + ".error"
+
+		if serializer != nil {
+			messaging.RegisterJSONMessageSerializer(serializer, subject, RemotePayloadFromJSONEncoder)
+			messaging.RegisterJSONMessageSerializer(serializer, resultType, RemoteResultFromJSONEncoder)
+			messaging.RegisterJSONMessageSerializer(serializer, errorType, RemoteResultFromJSONEncoder)
+		}
+		if deserializer != nil {
+			messaging.RegisterJSONMessageDeserializer(deserializer, subject, RemotePayloadFromJSONDecoder)
+			messaging.RegisterJSONMessageDeserializer(deserializer, resultType, RemoteResultFromJSONDecoder)
+			messaging.RegisterJSONMessageDeserializer(deserializer, errorType, RemoteResultFromJSONDecoder)
+		}
+	}
+
+	for _, subj := range subjects {
+		register(subj.Action)
+		register(subj.Compensate)
+	}
+}

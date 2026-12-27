@@ -192,3 +192,42 @@ func TestRemoteStepJSONCodecsAndHelpers(t *testing.T) {
 	require.Equal(t, errResult.Error, decodedResult.Error)
 	require.False(t, decodedResult.OK)
 }
+
+func TestRegisterRemoteSubjects_RoundTripAllMessageTypes(t *testing.T) {
+	t.Parallel()
+
+	ser := messaging.NewJSONSerializer()
+	deser := messaging.NewJSONDeserializer()
+
+	subj := saga.RemoteSubjects{
+		Action:     "order.reserve.cmd",
+		Compensate: "order.reserve.compensate.cmd",
+	}
+	saga.RegisterRemoteSubjects(ser, deser, subj)
+
+	actionPayload := saga.RemotePayload{
+		BaseCommand:       messaging.NewBaseCommand(subj.Action),
+		RemotePayloadData: saga.RemotePayloadData{SagaID: "s-1", Step: "reserve", Type: "ACTION", Attempt: 1},
+	}
+	compPayload := saga.RemotePayload{
+		BaseCommand:       messaging.NewBaseCommand(subj.Compensate),
+		RemotePayloadData: saga.RemotePayloadData{SagaID: "s-1", Step: "reserve", Type: "COMPENSATE", Attempt: 1},
+	}
+
+	messages := []messaging.Message{
+		actionPayload,
+		saga.RemoteResultOK(actionPayload, map[string]any{"ok": true}),
+		saga.RemoteResultError(actionPayload, "boom"),
+		compPayload,
+		saga.RemoteResultOK(compPayload, nil),
+		saga.RemoteResultError(compPayload, "comp boom"),
+	}
+
+	for _, msg := range messages {
+		raw, err := ser.Serialize(msg)
+		require.NoError(t, err, "serialize %s", msg.MessageType())
+		decoded, err := deser.Deserialize(raw)
+		require.NoError(t, err, "deserialize %s", msg.MessageType())
+		require.Equal(t, msg.MessageType(), decoded.MessageType())
+	}
+}

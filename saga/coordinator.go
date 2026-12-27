@@ -2,6 +2,7 @@ package saga
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -140,6 +141,12 @@ func (c *Coordinator) Validate() error {
 // Start initiates a new saga instance with the given input and metadata.
 // It returns the ID of the newly created saga instance.
 func (c *Coordinator) Start(ctx context.Context, input map[string]any, metadata map[string]string) (string, error) {
+	return c.StartWithState(ctx, nil, input, metadata)
+}
+
+// StartWithState initiates a new saga instance with an initial JSON-encoded shared state,
+// optional input, and metadata.
+func (c *Coordinator) StartWithState(ctx context.Context, state json.RawMessage, input map[string]any, metadata map[string]string) (string, error) {
 	if err := c.Validate(); err != nil {
 		return "", err
 	}
@@ -147,6 +154,9 @@ func (c *Coordinator) Start(ctx context.Context, input map[string]any, metadata 
 	inst, err := c.newInstance(input, metadata)
 	if err != nil {
 		return "", err
+	}
+	if len(state) > 0 {
+		inst.State = append(json.RawMessage(nil), state...)
 	}
 
 	if createErr := c.store.Create(ctx, inst); createErr != nil {
@@ -199,6 +209,9 @@ func (c *Coordinator) RetryCompensation(ctx context.Context, sagaID string) erro
 
 	inst, err := c.store.Load(lockCtx, sagaID)
 	if err != nil {
+		return err
+	}
+	if err := c.checkDefinitionVersion(inst); err != nil {
 		return err
 	}
 
@@ -255,6 +268,9 @@ func (c *Coordinator) Run(ctx context.Context, sagaID string) error {
 
 	inst, err := c.store.Load(lockCtx, sagaID)
 	if err != nil {
+		return err
+	}
+	if err := c.checkDefinitionVersion(inst); err != nil {
 		return err
 	}
 	if shouldResume, trigger := c.resumeCompensationTrigger(inst); shouldResume {
@@ -336,6 +352,9 @@ func (c *Coordinator) Cancel(ctx context.Context, sagaID string) error {
 	if err != nil {
 		return err
 	}
+	if err := c.checkDefinitionVersion(inst); err != nil {
+		return err
+	}
 	if inst.Terminal() {
 		return ErrAlreadyTerminal
 	}
@@ -353,16 +372,17 @@ func (c *Coordinator) newInstance(input map[string]any, metadata map[string]stri
 	}
 
 	inst := &Instance{
-		ID:        id,
-		Name:      c.def.Name,
-		Input:     input,
-		Status:    StatusPending,
-		CreatedAt: now,
-		UpdatedAt: now,
-		Current:   0,
-		Revision:  0,
-		Steps:     make([]StepState, len(c.def.Steps)),
-		Metadata:  metadata,
+		ID:                id,
+		Name:              c.def.Name,
+		DefinitionVersion: c.def.Version,
+		Input:             input,
+		Status:            StatusPending,
+		CreatedAt:         now,
+		UpdatedAt:         now,
+		Current:           0,
+		Revision:          0,
+		Steps:             make([]StepState, len(c.def.Steps)),
+		Metadata:          metadata,
 	}
 	for i, st := range c.def.Steps {
 		inst.Steps[i] = StepState{
@@ -373,6 +393,19 @@ func (c *Coordinator) newInstance(input map[string]any, metadata map[string]stri
 		}
 	}
 	return inst, nil
+}
+
+func (c *Coordinator) checkDefinitionVersion(inst *Instance) error {
+	if c.def.Version > 0 && inst.DefinitionVersion > 0 && inst.DefinitionVersion != c.def.Version {
+		return fmt.Errorf(
+			"%w: instance %q has version %d, coordinator has version %d",
+			ErrDefinitionVersionMismatch,
+			inst.ID,
+			inst.DefinitionVersion,
+			c.def.Version,
+		)
+	}
+	return nil
 }
 
 func (c *Coordinator) ensureRunningStatus(ctx context.Context, inst *Instance) error {
