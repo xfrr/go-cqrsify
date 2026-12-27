@@ -1,10 +1,37 @@
 package saga
 
 import (
+	"context"
+	"errors"
 	"time"
 
+	cqrsifyerrors "github.com/xfrr/go-cqrsify/errors"
 	"github.com/xfrr/go-cqrsify/pkg/retry"
 )
+
+// defaultSagaClassifier decides whether a saga step/compensation error should be retried.
+// Panics, lock lease loss, context cancellation, and permanent errors are never retried.
+type defaultSagaClassifier struct{}
+
+func (defaultSagaClassifier) Retryable(err error) bool {
+	if err == nil {
+		return false
+	}
+	var panicErr stepPanicError
+	if errors.As(err, &panicErr) {
+		return false
+	}
+	if errors.Is(err, ErrLockLost) || errors.Is(err, context.Canceled) {
+		return false
+	}
+	if cqrsifyerrors.IsPermanent(err) {
+		return false
+	}
+	if cqrsifyerrors.IsRetryable(err) || cqrsifyerrors.IsTemporary(err) {
+		return true
+	}
+	return true
+}
 
 func stepActionRetryFactory() RetryFactory {
 	return func(step Step) *retry.Retrier {
@@ -15,38 +42,9 @@ func stepActionRetryFactory() RetryFactory {
 			Cap:    30 * time.Second,
 		}
 		opts.Jitter = retry.FullJitter{}
+		opts.Classifier = defaultSagaClassifier{}
 
-		so := step.RetryOptions
-		if so.Strategy != nil {
-			opts.Strategy = so.Strategy
-		}
-		if so.Jitter != nil {
-			opts.Jitter = so.Jitter
-		}
-		if so.Classifier != nil {
-			opts.Classifier = so.Classifier
-		}
-		if so.Stopper != nil {
-			opts.Stopper = so.Stopper
-		}
-		if so.MaxAttempts != 0 {
-			opts.MaxAttempts = so.MaxAttempts
-		}
-		if so.MaxElapsed > 0 {
-			opts.MaxElapsed = so.MaxElapsed
-		}
-		if so.Sleeper != nil {
-			opts.Sleeper = so.Sleeper
-		}
-		if so.Hooks.OnAttempt != nil {
-			opts.Hooks.OnAttempt = so.Hooks.OnAttempt
-		}
-		if so.Hooks.OnRetry != nil {
-			opts.Hooks.OnRetry = so.Hooks.OnRetry
-		}
-		if so.Hooks.OnGiveUp != nil {
-			opts.Hooks.OnGiveUp = so.Hooks.OnGiveUp
-		}
+		applyStepRetryOverrides(&opts, step.RetryOptions)
 		return retry.New(opts)
 	}
 }
@@ -60,39 +58,43 @@ func stepCompensationRetryFactory() RetryFactory {
 			Cap:    10 * time.Second,
 		}
 		opts.Jitter = retry.FullJitter{}
+		opts.Classifier = defaultSagaClassifier{}
 		opts.MaxAttempts = 5
 
-		co := step.CompensationRetryOptions
-		if co.Strategy != nil {
-			opts.Strategy = co.Strategy
-		}
-		if co.Jitter != nil {
-			opts.Jitter = co.Jitter
-		}
-		if co.Classifier != nil {
-			opts.Classifier = co.Classifier
-		}
-		if co.Stopper != nil {
-			opts.Stopper = co.Stopper
-		}
-		if co.MaxAttempts != 0 {
-			opts.MaxAttempts = co.MaxAttempts
-		}
-		if co.MaxElapsed > 0 {
-			opts.MaxElapsed = co.MaxElapsed
-		}
-		if co.Sleeper != nil {
-			opts.Sleeper = co.Sleeper
-		}
-		if co.Hooks.OnAttempt != nil {
-			opts.Hooks.OnAttempt = co.Hooks.OnAttempt
-		}
-		if co.Hooks.OnRetry != nil {
-			opts.Hooks.OnRetry = co.Hooks.OnRetry
-		}
-		if co.Hooks.OnGiveUp != nil {
-			opts.Hooks.OnGiveUp = co.Hooks.OnGiveUp
-		}
+		applyStepRetryOverrides(&opts, step.CompensationRetryOptions)
 		return retry.New(opts)
+	}
+}
+
+func applyStepRetryOverrides(opts *retry.Options, override retry.Options) {
+	if override.Strategy != nil {
+		opts.Strategy = override.Strategy
+	}
+	if override.Jitter != nil {
+		opts.Jitter = override.Jitter
+	}
+	if override.Classifier != nil {
+		opts.Classifier = override.Classifier
+	}
+	if override.Stopper != nil {
+		opts.Stopper = override.Stopper
+	}
+	if override.MaxAttempts != 0 {
+		opts.MaxAttempts = override.MaxAttempts
+	}
+	if override.MaxElapsed > 0 {
+		opts.MaxElapsed = override.MaxElapsed
+	}
+	if override.Sleeper != nil {
+		opts.Sleeper = override.Sleeper
+	}
+	if override.Hooks.OnAttempt != nil {
+		opts.Hooks.OnAttempt = override.Hooks.OnAttempt
+	}
+	if override.Hooks.OnRetry != nil {
+		opts.Hooks.OnRetry = override.Hooks.OnRetry
+	}
+	if override.Hooks.OnGiveUp != nil {
+		opts.Hooks.OnGiveUp = override.Hooks.OnGiveUp
 	}
 }

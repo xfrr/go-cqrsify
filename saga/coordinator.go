@@ -14,9 +14,56 @@ import (
 
 var (
 	ErrNilDefinition = errors.New("saga definition is nil")
+	ErrNilStore      = errors.New("saga store is nil")
+	ErrNilLocker     = errors.New("saga locker is nil")
 	ErrEmptySagaID   = errors.New("saga ID is empty")
 	ErrLockLost      = errors.New("saga lock lease lost")
 )
+
+const defaultUnlockTimeout = 5 * time.Second
+
+// stepPanicError wraps a recovered panic so default retry classifiers treat it as non-retryable.
+type stepPanicError struct {
+	msg string
+}
+
+func (e stepPanicError) Error() string { return e.msg }
+
+// leaseMonitor tracks lock lease loss idempotently across goroutines.
+type leaseMonitor struct {
+	mu  sync.RWMutex
+	err error
+}
+
+func (m *leaseMonitor) markLost(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.err != nil {
+		return
+	}
+	if err == nil {
+		m.err = ErrLockLost
+		return
+	}
+	if !errors.Is(err, ErrLockLost) {
+		m.err = fmt.Errorf("%w: %w", ErrLockLost, err)
+		return
+	}
+	m.err = err
+}
+
+func (m *leaseMonitor) Err() error {
+	if m == nil {
+		return nil
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.err
+}
+
+func (m *leaseMonitor) IsLost() bool {
+	return m.Err() != nil
+}
 
 // RetryFactory builds a retrier for a given step.
 type RetryFactory func(step Step) *retry.Retrier
@@ -51,9 +98,10 @@ type Coordinator struct {
 type compensationTrigger string
 
 const (
-	compensationTriggerFailure      compensationTrigger = "failure"
-	compensationTriggerCancel       compensationTrigger = "cancel"
-	FailureReasonCompensationFailed                     = "compensation_failed"
+	compensationTriggerFailure                  compensationTrigger = "failure"
+	compensationTriggerCancel                   compensationTrigger = "cancel"
+	FailureReasonCompensationFailed                                 = "compensation_failed"
+	FailureReasonCompensationDeadlineExceeded                       = "compensation_deadline_exceeded"
 )
 
 // NewCoordinator creates a new saga Coordinator.
@@ -74,11 +122,25 @@ func NewCoordinator(def *Definition, store Store, locker lock.Locker, cfg Coordi
 	return &Coordinator{def: def, store: store, locker: locker, cfg: cfg}
 }
 
+// Validate checks that the coordinator's definition, store, and locker are valid.
+func (c *Coordinator) Validate() error {
+	if err := c.def.Validate(); err != nil {
+		return err
+	}
+	if c.store == nil {
+		return ErrNilStore
+	}
+	if c.locker == nil {
+		return ErrNilLocker
+	}
+	return nil
+}
+
 // Start initiates a new saga instance with the given input and metadata.
 // It returns the ID of the newly created saga instance.
 func (c *Coordinator) Start(ctx context.Context, input map[string]any, metadata map[string]string) (string, error) {
-	if c.def == nil {
-		return "", ErrNilDefinition
+	if err := c.Validate(); err != nil {
+		return "", err
 	}
 
 	inst, err := c.newInstance(input, metadata)
@@ -99,25 +161,25 @@ func (c *Coordinator) Start(ctx context.Context, input map[string]any, metadata 
 // Run executes the saga with the given ID.
 // It acquires a lock to ensure exclusive execution.
 func (c *Coordinator) Run(ctx context.Context, sagaID string) error {
-	if c.def == nil {
-		return ErrNilDefinition
+	if err := c.Validate(); err != nil {
+		return err
 	}
 	if sagaID == "" {
 		return ErrEmptySagaID
 	}
 
-	lockCtx, cleanup, keepaliveLost, err := c.acquireLockWithKeepalive(ctx, sagaID)
+	lockCtx, cleanup, lease, err := c.acquireLockWithKeepalive(ctx, sagaID)
 	if err != nil {
 		return err
 	}
 	defer cleanup()
 
-	inst, err := c.store.Load(ctx, sagaID)
+	inst, err := c.store.Load(lockCtx, sagaID)
 	if err != nil {
 		return err
 	}
 	if shouldResume, trigger := c.resumeCompensationTrigger(inst); shouldResume {
-		if compensationErr := c.compensate(lockCtx, inst, trigger); compensationErr != nil {
+		if compensationErr := c.compensate(lockCtx, inst, trigger, lease); compensationErr != nil {
 			return compensationErr
 		}
 		if trigger == compensationTriggerCancel {
@@ -127,29 +189,50 @@ func (c *Coordinator) Run(ctx context.Context, sagaID string) error {
 	if inst.Terminal() {
 		return nil
 	}
-	if runningStatusError := c.ensureRunningStatus(ctx, inst); runningStatusError != nil {
+	if runningStatusError := c.ensureRunningStatus(lockCtx, inst); runningStatusError != nil {
 		return runningStatusError
 	}
 
-	if stepExecutionErr := c.runSteps(lockCtx, inst, keepaliveLost); stepExecutionErr != nil {
+	if stepExecutionErr := c.runSteps(lockCtx, inst, lease); stepExecutionErr != nil {
+		// If the lock lease was lost, abort immediately without mutating saga status
+		// or running compensation to prevent split-brain with another worker.
+		if kaErr := lease.Err(); kaErr != nil {
+			return kaErr
+		}
+		if errors.Is(stepExecutionErr, ErrLockLost) {
+			return stepExecutionErr
+		}
+		// If the caller's context was cancelled (e.g., worker shutdown), stop cleanly
+		// without triggering business compensation so another worker can resume.
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+
 		if c.cfg.Hooks.OnSagaFailed != nil {
-			c.cfg.Hooks.OnSagaFailed(ctx, inst, stepExecutionErr)
+			c.cfg.Hooks.OnSagaFailed(lockCtx, inst, stepExecutionErr)
 		}
 		// mark failed and compensate
-		if setErr := c.setSagaStatus(ctx, inst, StatusFailed); setErr != nil {
+		if setErr := c.setSagaStatus(lockCtx, inst, StatusFailed); setErr != nil {
 			return setErr
 		}
-		if compensationErr := c.compensate(lockCtx, inst, compensationTriggerFailure); compensationErr != nil {
-			return fmt.Errorf("step execution failed: %w; compensation failed: %s", stepExecutionErr, compensationErr.Error())
+		if compensationErr := c.compensate(lockCtx, inst, compensationTriggerFailure, lease); compensationErr != nil {
+			if errors.Is(compensationErr, ErrLockLost) {
+				return compensationErr
+			}
+			return fmt.Errorf("step execution failed: %w; compensation failed: %w", stepExecutionErr, compensationErr)
 		}
 		return stepExecutionErr
 	}
 
-	if setStatusError := c.setSagaStatus(ctx, inst, StatusCompleted); setStatusError != nil {
+	if kaErr := lease.Err(); kaErr != nil {
+		return kaErr
+	}
+
+	if setStatusError := c.setSagaStatus(lockCtx, inst, StatusCompleted); setStatusError != nil {
 		return setStatusError
 	}
 	if c.cfg.Hooks.OnSagaCompleted != nil {
-		c.cfg.Hooks.OnSagaCompleted(ctx, inst)
+		c.cfg.Hooks.OnSagaCompleted(lockCtx, inst)
 	}
 	return nil
 }
@@ -157,14 +240,14 @@ func (c *Coordinator) Run(ctx context.Context, sagaID string) error {
 // Cancel aborts the saga with the given ID and triggers compensation.
 // It returns an immediate error if the saga is already in a terminal state.
 func (c *Coordinator) Cancel(ctx context.Context, sagaID string) error {
-	if c.def == nil {
-		return ErrNilDefinition
+	if err := c.Validate(); err != nil {
+		return err
 	}
 	if sagaID == "" {
 		return ErrEmptySagaID
 	}
 
-	lockCtx, cleanup, _, err := c.acquireLockWithKeepalive(ctx, sagaID)
+	lockCtx, cleanup, lease, err := c.acquireLockWithKeepalive(ctx, sagaID)
 	if err != nil {
 		return err
 	}
@@ -180,7 +263,7 @@ func (c *Coordinator) Cancel(ctx context.Context, sagaID string) error {
 	if sagaStatusErr := c.setSagaStatus(lockCtx, inst, StatusCancelled); sagaStatusErr != nil {
 		return sagaStatusErr
 	}
-	return c.compensate(lockCtx, inst, compensationTriggerCancel)
+	return c.compensate(lockCtx, inst, compensationTriggerCancel, lease)
 }
 
 func (c *Coordinator) newInstance(input map[string]any, metadata map[string]string) (*Instance, error) {
@@ -220,48 +303,79 @@ func (c *Coordinator) ensureRunningStatus(ctx context.Context, inst *Instance) e
 	return c.setSagaStatus(ctx, inst, StatusRunning)
 }
 
-// lock acquisition with keepalive support.
+// lock acquisition with keepalive support and optional fencing lease.
 func (c *Coordinator) acquireLockWithKeepalive(
 	ctx context.Context,
 	sagaID string,
-) (context.Context, func(), <-chan error, error) {
+) (context.Context, func(), *leaseMonitor, error) {
 	lockKey := fmt.Sprintf("saga:%s", sagaID)
 
-	// 	try to acquire lock
-	isLocked, err := c.locker.TryLock(ctx, lockKey, c.cfg.LockTTL)
-	if err != nil {
-		return nil, func() {}, nil, err
-	}
-	if !isLocked {
-		return nil, func() {}, nil, ErrLocked
+	var (
+		renewFn  func(context.Context, time.Duration) (bool, error)
+		unlockFn func(context.Context) error
+	)
+
+	if leaseLocker, ok := c.locker.(lock.LeaseLocker); ok {
+		lease, acquired, err := leaseLocker.AcquireLease(ctx, lockKey, c.cfg.LockTTL)
+		if err != nil {
+			return nil, func() {}, nil, err
+		}
+		if !acquired {
+			return nil, func() {}, nil, ErrLocked
+		}
+		renewFn = lease.Renew
+		unlockFn = lease.Unlock
+	} else {
+		isLocked, err := c.locker.TryLock(ctx, lockKey, c.cfg.LockTTL)
+		if err != nil {
+			return nil, func() {}, nil, err
+		}
+		if !isLocked {
+			return nil, func() {}, nil, ErrLocked
+		}
+		if renewer, isRenewer := c.locker.(lock.Renewer); isRenewer {
+			renewFn = func(rctx context.Context, ttl time.Duration) (bool, error) {
+				return renewer.Renew(rctx, lockKey, ttl)
+			}
+		}
+		unlockFn = func(uctx context.Context) error {
+			return c.locker.Unlock(uctx, lockKey)
+		}
 	}
 
-	// start keepalive if supported
 	var wg sync.WaitGroup
+	monitor := &leaseMonitor{}
 	lockCtx, cancel := context.WithCancel(ctx)
 	stopKeepalive := make(chan struct{})
-	keepAliveLost := make(chan error, 1)
-	if renewer, isRenewer := c.locker.(lock.Renewer); isRenewer && c.cfg.LockTTL > 0 {
-		wg.Go(func() { c.keepalive(lockCtx, renewer, lockKey, stopKeepalive, keepAliveLost) })
+	if renewFn != nil && c.cfg.LockTTL > 0 {
+		wg.Go(func() {
+			c.keepalive(lockCtx, cancel, renewFn, stopKeepalive, monitor)
+		})
 	}
 
 	cleanup := func() {
-		cancel()
 		close(stopKeepalive)
+		cancel()
 		wg.Wait()
-		_ = c.locker.Unlock(ctx, lockKey)
+		// Avoid unlocking a key we no longer own when using non-fenced lockers.
+		if monitor.IsLost() {
+			return
+		}
+		unlockCtx, unlockCancel := context.WithTimeout(context.WithoutCancel(ctx), defaultUnlockTimeout)
+		defer unlockCancel()
+		_ = unlockFn(unlockCtx)
 	}
-	return lockCtx, cleanup, keepAliveLost, nil
+	return lockCtx, cleanup, monitor, nil
 }
 
 // keepalive periodically refreshes the lock lease. If it fails or the lease is lost,
-// it reports once through keepaliveLost and exits.
+// it records the loss, cancels lockCtx immediately, and exits.
 func (c *Coordinator) keepalive(
 	ctx context.Context,
-	renewer lock.Renewer,
-	key string,
+	cancel context.CancelFunc,
+	renewFn func(context.Context, time.Duration) (bool, error),
 	stop <-chan struct{},
-	keepaliveLost chan<- error,
+	monitor *leaseMonitor,
 ) {
 	const minInterval = time.Second
 	const keepAliveIntervalDivisor = 3
@@ -280,23 +394,23 @@ func (c *Coordinator) keepalive(
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			ok, err := renewer.Renew(ctx, key, c.cfg.LockTTL)
+			ok, err := renewFn(ctx, c.cfg.LockTTL)
 			if err != nil || !ok {
-				select {
-				case keepaliveLost <- ifErr(err, ErrLockLost):
-				case <-ctx.Done():
-				}
+				monitor.markLost(ifErr(err, ErrLockLost))
+				cancel()
 				return
 			}
 		}
 	}
 }
 
-func (c *Coordinator) runSteps(ctx context.Context, inst *Instance, keepaliveLost <-chan error) error {
+func (c *Coordinator) runSteps(ctx context.Context, inst *Instance, lease *leaseMonitor) error {
 	for inst.Current < len(c.def.Steps) {
-		if err := c.checkKeepalive(keepaliveLost); err != nil {
-			inst.FailureReason = "lock_lost"
+		if err := lease.Err(); err != nil {
 			return err
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 
 		step := c.def.Steps[inst.Current]
@@ -308,17 +422,27 @@ func (c *Coordinator) runSteps(ctx context.Context, inst *Instance, keepaliveLos
 			continue
 		}
 
-		if err := c.runSingleStep(ctx, inst, &step, ss); err != nil {
+		if err := c.runSingleStep(ctx, inst, &step, ss, lease); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (c *Coordinator) runSingleStep(ctx context.Context, inst *Instance, step *Step, ss *StepState) error {
+func (c *Coordinator) runSingleStep(
+	ctx context.Context,
+	inst *Instance,
+	step *Step,
+	ss *StepState,
+	lease *leaseMonitor,
+) error {
 	r := c.cfg.RetryFactory(*step)
 
 	return r.Do(ctx, func(runCtx context.Context) error {
+		if err := lease.Err(); err != nil {
+			return err
+		}
+
 		execCtx, cancel := c.withStepTimeout(runCtx, step.Timeout)
 		if cancel != nil {
 			defer cancel()
@@ -329,23 +453,15 @@ func (c *Coordinator) runSingleStep(ctx context.Context, inst *Instance, step *S
 			return err
 		}
 
-		if err := c.executeAction(execCtx, inst, ss, step, ex); err != nil {
+		if err := c.executeAction(execCtx, inst, ss, step, ex, lease); err != nil {
+			return err
+		}
+
+		if err := lease.Err(); err != nil {
 			return err
 		}
 		return c.markStepSuccess(execCtx, inst, ss, ex.StepData)
 	})
-}
-
-func (c *Coordinator) checkKeepalive(ka <-chan error) error {
-	select {
-	case err := <-ka:
-		if err == nil {
-			return ErrLockLost
-		}
-		return err
-	default:
-		return nil
-	}
 }
 
 func (c *Coordinator) withStepTimeout(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
@@ -375,7 +491,7 @@ func (c *Coordinator) resumeCompensationTrigger(inst *Instance) (bool, compensat
 	}
 
 	switch inst.Status {
-	case StatusCompensating:
+	case StatusCompensating, StatusFailed:
 		return true, compensationTriggerFailure
 	case StatusCancelled:
 		return true, compensationTriggerCancel
@@ -414,10 +530,15 @@ func (c *Coordinator) compensationStartIndex(inst *Instance) int {
 	return startIdx
 }
 
-func (c *Coordinator) compensate(ctx context.Context, inst *Instance, trigger compensationTrigger) error {
+func (c *Coordinator) compensate(
+	ctx context.Context,
+	inst *Instance,
+	trigger compensationTrigger,
+	lease *leaseMonitor,
+) error {
 	startIdx := c.compensationStartIndex(inst)
 	if startIdx < 0 {
-		c.finishCompensationStatus(inst, trigger, false, false, 0, 0)
+		c.finishCompensationStatus(inst, trigger, false, false)
 		return c.store.Save(ctx, inst)
 	}
 
@@ -429,8 +550,14 @@ func (c *Coordinator) compensate(ctx context.Context, inst *Instance, trigger co
 		return err
 	}
 
-	merr, attempted, succeeded, deadlineExceeded := c.compensateSteps(ctx, inst, startIdx)
-	c.finishCompensationStatus(inst, trigger, merr.HasErrors(), deadlineExceeded, attempted, succeeded)
+	merr, deadlineExceeded, lockErr := c.compensateSteps(ctx, inst, startIdx, lease)
+	if lockErr != nil {
+		return lockErr
+	}
+	if deadlineExceeded {
+		merr.Append(ErrCompensationDeadlineExceeded)
+	}
+	c.finishCompensationStatus(inst, trigger, merr.HasErrors(), deadlineExceeded)
 
 	if err := c.store.Save(ctx, inst); err != nil {
 		return err
@@ -451,21 +578,24 @@ func (c *Coordinator) compensateSteps(
 	ctx context.Context,
 	inst *Instance,
 	startIdx int,
-) (*multierror.MultiError, int, int, bool) {
+	lease *leaseMonitor,
+) (*multierror.MultiError, bool, error) {
 	merr := multierror.New()
 
 	var deadline time.Time
+	compCtx := ctx
+	var cancelComp context.CancelFunc
 	if c.cfg.MaxCompTime > 0 {
 		deadline = c.now().Add(c.cfg.MaxCompTime)
+		compCtx, cancelComp = context.WithTimeout(ctx, c.cfg.MaxCompTime)
+		defer cancelComp()
 	}
 
-	attempted, succeeded := 0, 0
 	deadlineExceeded := false
 
 	for i := startIdx; i >= 0; i-- {
-		if !deadline.IsZero() && c.now().After(deadline) {
-			deadlineExceeded = true
-			break
+		if err := lease.Err(); err != nil {
+			return merr, false, err
 		}
 
 		step := c.def.Steps[i]
@@ -474,15 +604,28 @@ func (c *Coordinator) compensateSteps(
 			continue
 		}
 
-		attempted++
-		if err := c.compensateStep(ctx, inst, i, &step, ss); err != nil {
+		if !deadline.IsZero() && c.now().After(deadline) {
+			deadlineExceeded = true
+			break
+		}
+
+		if err := c.compensateStep(compCtx, inst, i, &step, ss, lease); err != nil {
+			if kaErr := lease.Err(); kaErr != nil {
+				return merr, false, kaErr
+			}
+			if errors.Is(err, ErrLockLost) {
+				return merr, false, err
+			}
+			if !deadline.IsZero() && (c.now().After(deadline) || errors.Is(compCtx.Err(), context.DeadlineExceeded)) {
+				deadlineExceeded = true
+				break
+			}
 			merr.Append(err)
 			continue
 		}
-		succeeded++
 	}
 
-	return merr, attempted, succeeded, deadlineExceeded
+	return merr, deadlineExceeded, nil
 }
 
 func (c *Coordinator) compensateStep(
@@ -491,6 +634,7 @@ func (c *Coordinator) compensateStep(
 	index int,
 	step *Step,
 	ss *StepState,
+	lease *leaseMonitor,
 ) error {
 	ss.Status = StatusCompensating
 	ss.StartedAt = c.now()
@@ -507,10 +651,37 @@ func (c *Coordinator) compensateStep(
 		StepData:  ss.Data,
 	}
 
+	timeout := step.CompensationTimeout
+	if timeout <= 0 {
+		timeout = step.Timeout
+	}
+
 	cr := c.cfg.CompensationRetryFactory(*step)
 	compensationErr := cr.Do(ctx, func(runCtx context.Context) error {
-		return c.executeCompensation(runCtx, inst, ss, step, ex)
+		if err := lease.Err(); err != nil {
+			return err
+		}
+
+		execCtx, cancel := c.withStepTimeout(runCtx, timeout)
+		if cancel != nil {
+			defer cancel()
+		}
+
+		ss.CompensationAttempt++
+		inst.UpdatedAt = c.now()
+		if err := c.store.Save(execCtx, inst); err != nil {
+			return err
+		}
+
+		return c.executeCompensation(execCtx, inst, ss, step, ex, lease)
 	})
+
+	if kaErr := lease.Err(); kaErr != nil {
+		return kaErr
+	}
+	if errors.Is(compensationErr, ErrLockLost) {
+		return compensationErr
+	}
 
 	if compensationErr != nil {
 		ss.Status = StatusCompensateFailed
@@ -539,19 +710,17 @@ func (c *Coordinator) finishCompensationStatus(
 	trigger compensationTrigger,
 	hasErrors bool,
 	deadlineExceeded bool,
-	attempted,
-	succeeded int,
 ) {
 	inst.UpdatedAt = c.now()
 	switch {
+	case deadlineExceeded:
+		inst.Status = StatusCompensateFailed
+		inst.FailureReason = FailureReasonCompensationDeadlineExceeded
 	case hasErrors:
 		inst.Status = StatusCompensateFailed
 		if inst.FailureReason == "" {
 			inst.FailureReason = FailureReasonCompensationFailed
 		}
-	case deadlineExceeded && attempted != succeeded:
-		inst.Status = StatusCompensateFailed
-		inst.FailureReason = "compensation_deadline_exceeded"
 	default:
 		if trigger == compensationTriggerCancel {
 			inst.Status = StatusCancelled
@@ -561,10 +730,17 @@ func (c *Coordinator) finishCompensationStatus(
 	}
 }
 
-func (c *Coordinator) executeAction(ctx context.Context, inst *Instance, ss *StepState, step *Step, ex *Execution) (err error) {
+func (c *Coordinator) executeAction(
+	ctx context.Context,
+	inst *Instance,
+	ss *StepState,
+	step *Step,
+	ex *Execution,
+	lease *leaseMonitor,
+) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			panicErr := fmt.Errorf("step %q panicked: %v", step.Name, r)
+			panicErr := stepPanicError{msg: fmt.Sprintf("step %q panicked: %v", step.Name, r)}
 			c.onStepFailure(ctx, inst, ss, panicErr)
 			ss.Status = StatusFailed
 			ss.FinishedAt = c.now()
@@ -578,6 +754,10 @@ func (c *Coordinator) executeAction(ctx context.Context, inst *Instance, ss *Ste
 	}()
 
 	if actionErr := step.Action(ex.WithStepContext(ctx), ex); actionErr != nil {
+		// If lock was lost while the step was running, do not mutate persisted state.
+		if kaErr := lease.Err(); kaErr != nil {
+			return kaErr
+		}
 		c.onStepFailure(ctx, inst, ss, actionErr)
 		ss.Status = StatusFailed
 		ss.FinishedAt = c.now()
@@ -591,10 +771,17 @@ func (c *Coordinator) executeAction(ctx context.Context, inst *Instance, ss *Ste
 	return nil
 }
 
-func (c *Coordinator) executeCompensation(ctx context.Context, inst *Instance, ss *StepState, step *Step, ex *Execution) (err error) {
+func (c *Coordinator) executeCompensation(
+	ctx context.Context,
+	inst *Instance,
+	ss *StepState,
+	step *Step,
+	ex *Execution,
+	lease *leaseMonitor,
+) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			panicErr := fmt.Errorf("compensation of step %q panicked: %v", step.Name, r)
+			panicErr := stepPanicError{msg: fmt.Sprintf("compensation of step %q panicked: %v", step.Name, r)}
 			c.onCompensationFailure(ctx, inst, ss, panicErr)
 			if saveErr := c.store.Save(ctx, inst); saveErr != nil {
 				err = fmt.Errorf("compensation panic and save failure state: %w: %v", panicErr, saveErr)
@@ -604,7 +791,10 @@ func (c *Coordinator) executeCompensation(ctx context.Context, inst *Instance, s
 		}
 	}()
 
-	if compensationErr := step.Compensate(ex.WithStepContext(ctx), ex); compensationErr != nil {
+	if compensationErr := step.Compensate(ex.WithCompensationContext(ctx), ex); compensationErr != nil {
+		if kaErr := lease.Err(); kaErr != nil {
+			return kaErr
+		}
 		c.onCompensationFailure(ctx, inst, ss, compensationErr)
 		inst.FailureReason = FailureReasonCompensationFailed
 		if saveErr := c.store.Save(ctx, inst); saveErr != nil {

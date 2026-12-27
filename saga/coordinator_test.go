@@ -11,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/suite"
 
+	cqrsifyerrors "github.com/xfrr/go-cqrsify/errors"
+	"github.com/xfrr/go-cqrsify/pkg/lock"
 	"github.com/xfrr/go-cqrsify/pkg/retry"
 	"github.com/xfrr/go-cqrsify/saga"
 )
@@ -21,6 +23,7 @@ type mockLocker struct {
 	tryOK       bool
 	tryErr      error
 	unlockErr   error
+	unlockCalls int
 	failRenewAt int
 	renewErr    error
 	renewCalls  int
@@ -42,6 +45,7 @@ func (l *mockLocker) TryLock(_ context.Context, key string, _ time.Duration) (bo
 func (l *mockLocker) Unlock(_ context.Context, key string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.unlockCalls++
 	if key != l.lockedKey {
 		return nil
 	}
@@ -673,11 +677,23 @@ func (s *CoordinatorSuite) TestRun_SaveFailureOnStepError_IsReturned() {
 	s.Require().ErrorContains(err, "save failure state failed")
 }
 
-func (s *CoordinatorSuite) TestRun_LeaseLost_ReturnsErrLockLost() {
+func (s *CoordinatorSuite) TestRun_LeaseLost_CancelsStepAndAbortsWithoutCompensation() {
 	s.cfg.LockTTL = 15 * time.Millisecond
 	s.locker.failRenewAt = 1
-	s.def.Steps[0].Action = func(_ context.Context, _ *saga.Execution) error {
-		<-time.After(40 * time.Millisecond)
+
+	stepCtxCanceled := make(chan struct{})
+	compCalled := 0
+	s.def.Steps[0].Action = func(ctx context.Context, _ *saga.Execution) error {
+		select {
+		case <-ctx.Done():
+			close(stepCtxCanceled)
+			return ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+			return nil
+		}
+	}
+	s.def.Steps[0].Compensate = func(_ context.Context, _ *saga.Execution) error {
+		compCalled++
 		return nil
 	}
 
@@ -689,9 +705,284 @@ func (s *CoordinatorSuite) TestRun_LeaseLost_ReturnsErrLockLost() {
 	s.Require().Error(err)
 	s.Require().ErrorIs(err, saga.ErrLockLost)
 
+	select {
+	case <-stepCtxCanceled:
+	default:
+		s.Fail("expected step context to be cancelled immediately when lock lease is lost")
+	}
+
 	inst, loadErr := s.store.Load(s.T().Context(), id)
 	s.Require().NoError(loadErr)
-	s.Equal("lock_lost", inst.FailureReason)
+	// Must remain RUNNING (not FAILED/COMPENSATED) so another worker can safely resume.
+	s.Equal(saga.StatusRunning, inst.Status)
+	s.Equal(0, compCalled)
+	s.Equal(0, s.hrec.failed)
+	s.Equal(0, s.hrec.compensating)
+
+	// Non-fenced locker must not unlock a key whose lease was lost.
+	s.locker.mu.Lock()
+	unlocks := s.locker.unlockCalls
+	s.locker.mu.Unlock()
+	s.Equal(0, unlocks)
+}
+
+func (s *CoordinatorSuite) TestRun_ContextCanceled_StopsWithoutCompensationAndResumes() {
+	runCtx, cancel := context.WithCancel(s.T().Context())
+	step2Calls := 0
+	compCalled := 0
+	s.def.Steps[0].Compensate = func(_ context.Context, _ *saga.Execution) error {
+		compCalled++
+		return nil
+	}
+	s.def.Steps[1].Action = func(ctx context.Context, _ *saga.Execution) error {
+		step2Calls++
+		if step2Calls == 1 {
+			cancel()
+			return ctx.Err()
+		}
+		return nil
+	}
+
+	c := s.newCoordinator()
+	id, err := c.Start(s.T().Context(), nil, nil)
+	s.Require().NoError(err)
+
+	err = c.Run(runCtx, id)
+	s.Require().ErrorIs(err, context.Canceled)
+	s.Equal(0, compCalled)
+
+	// Another worker resumes and completes the saga.
+	err = c.Run(s.T().Context(), id)
+	s.Require().NoError(err)
+
+	inst, loadErr := s.store.Load(s.T().Context(), id)
+	s.Require().NoError(loadErr)
+	s.Equal(saga.StatusCompleted, inst.Status)
+	s.Equal(0, compCalled)
+	s.Equal(2, step2Calls)
+}
+
+func (s *CoordinatorSuite) TestRun_ResumesCompensationWhenStatusFailedWithCompletedSteps() {
+	c := s.newCoordinator()
+
+	id, err := c.Start(s.T().Context(), nil, nil)
+	s.Require().NoError(err)
+
+	// Simulate crash right after marking StatusFailed before beginCompensation.
+	inst, err := s.store.Load(s.T().Context(), id)
+	s.Require().NoError(err)
+	inst.Status = saga.StatusFailed
+	inst.Current = 1
+	inst.Steps[0].Status = saga.StatusCompleted
+	inst.Steps[1].Status = saga.StatusFailed
+	s.Require().NoError(s.store.Save(s.T().Context(), inst))
+
+	err = c.Run(s.T().Context(), id)
+	s.Require().NoError(err)
+
+	inst, err = s.store.Load(s.T().Context(), id)
+	s.Require().NoError(err)
+	s.Equal(saga.StatusCompensateSuccess, inst.Status)
+	s.Equal(saga.StatusCompensateSuccess, inst.Steps[0].Status)
+	s.Equal(1, s.hrec.compOK)
+}
+
+func (s *CoordinatorSuite) TestRun_MaxCompTimeExceeded_MarksCompensateFailed() {
+	// Scripted clock advances 2s per call; MaxCompTime is 1s so second compensation exceeds deadline.
+	s.clock = newScriptClock(time.Date(2025, 11, 6, 10, 0, 0, 0, time.UTC), 2*time.Second)
+	s.cfg.TimeProvider = s.clock
+	s.cfg.MaxCompTime = 1 * time.Second
+
+	s.def.Steps = append(s.def.Steps, saga.Step{
+		Name: "step-3",
+		Action: func(_ context.Context, _ *saga.Execution) error {
+			return errors.New("step-3 boom")
+		},
+	})
+
+	c := s.newCoordinator()
+	id, err := c.Start(s.T().Context(), nil, nil)
+	s.Require().NoError(err)
+
+	err = c.Run(s.T().Context(), id)
+	s.Require().Error(err)
+	s.Require().ErrorIs(err, saga.ErrCompensationDeadlineExceeded)
+
+	inst, loadErr := s.store.Load(s.T().Context(), id)
+	s.Require().NoError(loadErr)
+	s.Equal(saga.StatusCompensateFailed, inst.Status)
+	s.Equal(saga.FailureReasonCompensationDeadlineExceeded, inst.FailureReason)
+}
+
+func (s *CoordinatorSuite) TestRun_CompensationTimeoutAndAttemptTracking() {
+	s.def.Steps[1].Action = func(_ context.Context, _ *saga.Execution) error {
+		return errors.New("boom")
+	}
+
+	var seenAttempts []int
+	s.def.Steps[0].CompensationTimeout = 15 * time.Millisecond
+	s.def.Steps[0].CompensationRetryOptions = retry.Options{
+		MaxAttempts: 2,
+		Strategy:    retry.ConstantStrategy{Delay: 0},
+	}
+	s.def.Steps[0].Compensate = func(ctx context.Context, _ *saga.Execution) error {
+		attempt, ok := saga.StepAttemptFromContext(ctx)
+		s.Require().True(ok)
+		seenAttempts = append(seenAttempts, attempt)
+		if attempt == 1 {
+			<-time.After(30 * time.Millisecond)
+			return ctx.Err()
+		}
+		return nil
+	}
+
+	c := s.newCoordinator()
+	id, err := c.Start(s.T().Context(), nil, nil)
+	s.Require().NoError(err)
+
+	err = c.Run(s.T().Context(), id)
+	s.Require().Error(err)
+	s.Equal([]int{1, 2}, seenAttempts)
+
+	inst, loadErr := s.store.Load(s.T().Context(), id)
+	s.Require().NoError(loadErr)
+	s.Equal(saga.StatusCompensateSuccess, inst.Status)
+	s.Equal(2, inst.Steps[0].CompensationAttempt)
+}
+
+func (s *CoordinatorSuite) TestRun_DefaultClassifier_DoesNotRetryPermanentOrPanic() {
+	// Use coordinator's default RetryFactory (nil) with zero delay per step.
+	s.cfg.RetryFactory = nil
+	s.cfg.CompensationRetryFactory = nil
+
+	permanentAttempts := 0
+	s.def.Steps[0].RetryOptions = retry.Options{
+		MaxAttempts: 4,
+		Strategy:    retry.ConstantStrategy{Delay: 0},
+	}
+	s.def.Steps[0].Action = func(_ context.Context, _ *saga.Execution) error {
+		permanentAttempts++
+		return cqrsifyerrors.NewPermanentError(errors.New("invalid card"))
+	}
+
+	c := s.newCoordinator()
+	id, err := c.Start(s.T().Context(), nil, nil)
+	s.Require().NoError(err)
+	err = c.Run(s.T().Context(), id)
+	s.Require().Error(err)
+	s.Equal(1, permanentAttempts, "permanent error should not be retried")
+
+	// Panic should also not be retried.
+	panicAttempts := 0
+	s.def.Steps[0].Action = func(_ context.Context, _ *saga.Execution) error {
+		panicAttempts++
+		panic("unexpected nil")
+	}
+	c2 := s.newCoordinator()
+	id2, err := c2.Start(s.T().Context(), nil, nil)
+	s.Require().NoError(err)
+	err = c2.Run(s.T().Context(), id2)
+	s.Require().Error(err)
+	s.Equal(1, panicAttempts, "panic should not be retried")
+
+	// Retryable error IS retried.
+	retryableAttempts := 0
+	s.def.Steps[0].Action = func(_ context.Context, _ *saga.Execution) error {
+		retryableAttempts++
+		if retryableAttempts < 3 {
+			return cqrsifyerrors.NewRetryableError(errors.New("temporary timeout"))
+		}
+		return nil
+	}
+	c3 := s.newCoordinator()
+	id3, err := c3.Start(s.T().Context(), nil, nil)
+	s.Require().NoError(err)
+	s.Require().NoError(c3.Run(s.T().Context(), id3))
+	s.Equal(3, retryableAttempts)
+}
+
+func (s *CoordinatorSuite) TestValidate_InvalidDefinitionsAndDependencies() {
+	noop := func(_ context.Context, _ *saga.Execution) error { return nil }
+
+	// Nil definition
+	c := saga.NewCoordinator(nil, s.store, s.locker, s.cfg)
+	s.Require().ErrorIs(c.Validate(), saga.ErrNilDefinition)
+
+	// Empty name
+	c = saga.NewCoordinator(&saga.Definition{Steps: []saga.Step{{Name: "s1", Action: noop}}}, s.store, s.locker, s.cfg)
+	s.Require().ErrorIs(c.Validate(), saga.ErrInvalidDefinition)
+
+	// Empty steps
+	c = saga.NewCoordinator(&saga.Definition{Name: "empty"}, s.store, s.locker, s.cfg)
+	s.Require().ErrorIs(c.Validate(), saga.ErrInvalidDefinition)
+
+	// Empty step name
+	c = saga.NewCoordinator(&saga.Definition{Name: "bad", Steps: []saga.Step{{Name: " ", Action: noop}}}, s.store, s.locker, s.cfg)
+	s.Require().ErrorIs(c.Validate(), saga.ErrInvalidDefinition)
+
+	// Duplicate step names
+	c = saga.NewCoordinator(&saga.Definition{Name: "dup", Steps: []saga.Step{
+		{Name: "s1", Action: noop},
+		{Name: "s1", Action: noop},
+	}}, s.store, s.locker, s.cfg)
+	s.Require().ErrorIs(c.Validate(), saga.ErrInvalidDefinition)
+
+	// Nil step Action
+	c = saga.NewCoordinator(&saga.Definition{Name: "nil-act", Steps: []saga.Step{{Name: "s1"}}}, s.store, s.locker, s.cfg)
+	s.Require().ErrorIs(c.Validate(), saga.ErrInvalidDefinition)
+
+	// Nil store
+	c = saga.NewCoordinator(&s.def, nil, s.locker, s.cfg)
+	s.Require().ErrorIs(c.Validate(), saga.ErrNilStore)
+
+	// Nil locker
+	c = saga.NewCoordinator(&s.def, s.store, nil, s.cfg)
+	s.Require().ErrorIs(c.Validate(), saga.ErrNilLocker)
+}
+
+func (s *CoordinatorSuite) TestRun_ConcurrentWorkersWithRealLockerAndStore() {
+	store := saga.NewInMemoryStore()
+	locker := lock.NewInMemoryLocker()
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	def := &saga.Definition{
+		Name: "concurrent-saga",
+		Steps: []saga.Step{
+			{
+				Name: "step-1",
+				Action: func(_ context.Context, _ *saga.Execution) error {
+					close(entered)
+					<-release
+					return nil
+				},
+			},
+		},
+	}
+
+	c := saga.NewCoordinator(def, store, locker, saga.CoordinatorConfig{
+		LockTTL: 200 * time.Millisecond,
+	})
+
+	id, err := c.Start(s.T().Context(), nil, nil)
+	s.Require().NoError(err)
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- c.Run(s.T().Context(), id)
+	}()
+
+	<-entered
+	// Second concurrent worker must get ErrLocked.
+	err2 := c.Run(s.T().Context(), id)
+	s.Require().ErrorIs(err2, saga.ErrLocked)
+
+	close(release)
+	s.Require().NoError(<-errCh)
+
+	inst, err := store.Load(s.T().Context(), id)
+	s.Require().NoError(err)
+	s.Equal(saga.StatusCompleted, inst.Status)
 }
 
 func (s *CoordinatorSuite) TestRun_TracksIdempotencyAndStepContext() {

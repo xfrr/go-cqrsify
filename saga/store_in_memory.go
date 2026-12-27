@@ -3,6 +3,7 @@ package saga
 import (
 	"context"
 	"errors"
+	"maps"
 	"sync"
 )
 
@@ -70,25 +71,109 @@ func cloneInstance(in Instance) Instance {
 	for i := range in.Steps {
 		ss := in.Steps[i]
 		cp := ss
-		if ss.Data != nil {
-			cp.Data = map[string]any{}
-			for k, v := range ss.Data {
-				cp.Data[k] = v
-			}
-		}
+		cp.Data = cloneAnyMap(ss.Data)
 		out.Steps[i] = cp
 	}
-	if in.Input != nil {
-		out.Input = map[string]any{}
-		for k, v := range in.Input {
-			out.Input[k] = v
-		}
+	out.Input = cloneAnyMap(in.Input)
+	out.Metadata = cloneStringMap(in.Metadata)
+	return out
+}
+
+func cloneAnyMap(in map[string]any) map[string]any {
+	if in == nil {
+		return nil
 	}
-	if in.Metadata != nil {
-		out.Metadata = map[string]string{}
-		for k, v := range in.Metadata {
-			out.Metadata[k] = v
-		}
+	out := make(map[string]any, len(in))
+	for k, v := range in {
+		out[k] = cloneValue(v)
 	}
 	return out
+}
+
+func cloneStringMap(in map[string]string) map[string]string {
+	if in == nil {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	maps.Copy(out, in)
+	return out
+}
+
+func cloneValue(v any) any {
+	switch tv := v.(type) {
+	case map[string]any:
+		return cloneAnyMap(tv)
+	case map[string]string:
+		return cloneStringMap(tv)
+	case []any:
+		if tv == nil {
+			return nil
+		}
+		out := make([]any, len(tv))
+		for i, elem := range tv {
+			out[i] = cloneValue(elem)
+		}
+		return out
+	case []string:
+		if tv == nil {
+			return nil
+		}
+		out := make([]string, len(tv))
+		copy(out, tv)
+		return out
+	case []byte:
+		if tv == nil {
+			return nil
+		}
+		out := make([]byte, len(tv))
+		copy(out, tv)
+		return out
+	default:
+		return v
+	}
+}
+
+func cloneStringMap(in map[string]string) map[string]string {
+	if in == nil {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
+
+func cloneValue(v any) any {
+	switch tv := v.(type) {
+	case map[string]any:
+		return cloneAnyMap(tv)
+	case map[string]string:
+		return cloneStringMap(tv)
+	case []any:
+		if tv == nil {
+			return nil
+		}
+		out := make([]any, len(tv))
+		for i, elem := range tv {
+			out[i] = cloneValue(elem)
+		}
+		return out
+	case []string:
+		if tv == nil {
+			return nil
+		}
+		out := make([]string, len(tv))
+		copy(out, tv)
+		return out
+	case []byte:
+		if tv == nil {
+			return nil
+		}
+		out := make([]byte, len(tv))
+		copy(out, tv)
+		return out
+	default:
+		return v
+	}
 }

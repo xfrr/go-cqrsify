@@ -3,6 +3,8 @@ package saga
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/xfrr/go-cqrsify/pkg/retry"
@@ -23,23 +25,27 @@ const (
 )
 
 var (
-	ErrAlreadyTerminal = errors.New("saga is already in a terminal state")
-	ErrConflict        = errors.New("concurrent modification detected")
-	ErrLocked          = errors.New("resource is locked by another worker")
-	ErrNotFound        = errors.New("not found")
+	ErrAlreadyTerminal              = errors.New("saga is already in a terminal state")
+	ErrConflict                     = errors.New("concurrent modification detected")
+	ErrLocked                       = errors.New("resource is locked by another worker")
+	ErrNotFound                     = errors.New("not found")
+	ErrInvalidDefinition            = errors.New("invalid saga definition")
+	ErrCompensationDeadlineExceeded = errors.New("compensation deadline exceeded")
 )
 
 type StepAction func(ctx context.Context, ex *Execution) error
 type StepCompensation func(ctx context.Context, ex *Execution) error
 
 type Step struct {
-	Name                     string
-	Action                   StepAction
-	Compensate               StepCompensation        // optional
-	Timeout                  time.Duration           // optional per-step timeout
-	IdempotencyFn            func(*Execution) string // optional idempotency key
-	RetryOptions             retry.Options           // optional; uses coordinator defaults if zero-valued
-	CompensationRetryOptions retry.Options           // optional; uses coordinator defaults if zero-valued
+	Name                      string
+	Action                    StepAction
+	Compensate                StepCompensation        // optional
+	Timeout                   time.Duration           // optional per-step action timeout (also fallback for compensation)
+	CompensationTimeout       time.Duration           // optional per-step compensation timeout; falls back to Timeout
+	IdempotencyFn             func(*Execution) string // optional idempotency key for action
+	CompensationIdempotencyFn func(*Execution) string // optional idempotency key for compensation
+	RetryOptions              retry.Options           // optional; uses coordinator defaults if zero-valued
+	CompensationRetryOptions  retry.Options           // optional; uses coordinator defaults if zero-valued
 }
 
 type Definition struct {
@@ -47,15 +53,44 @@ type Definition struct {
 	Steps []Step
 }
 
+// Validate checks that the saga definition is structurally valid.
+func (d *Definition) Validate() error {
+	if d == nil {
+		return ErrNilDefinition
+	}
+	if strings.TrimSpace(d.Name) == "" {
+		return fmt.Errorf("%w: definition name is empty", ErrInvalidDefinition)
+	}
+	if len(d.Steps) == 0 {
+		return fmt.Errorf("%w: definition %q has no steps", ErrInvalidDefinition, d.Name)
+	}
+
+	seen := make(map[string]struct{}, len(d.Steps))
+	for i, step := range d.Steps {
+		if strings.TrimSpace(step.Name) == "" {
+			return fmt.Errorf("%w: step at index %d has an empty name", ErrInvalidDefinition, i)
+		}
+		if _, dup := seen[step.Name]; dup {
+			return fmt.Errorf("%w: duplicate step name %q", ErrInvalidDefinition, step.Name)
+		}
+		seen[step.Name] = struct{}{}
+		if step.Action == nil {
+			return fmt.Errorf("%w: step %q has nil Action", ErrInvalidDefinition, step.Name)
+		}
+	}
+	return nil
+}
+
 type StepState struct {
-	Index              int
-	Name               string
-	Status             Status
-	Attempt            int
-	LastIdempotencyKey string
-	StartedAt          time.Time
-	FinishedAt         time.Time
-	ErrorMsg           string
+	Index               int
+	Name                string
+	Status              Status
+	Attempt             int
+	CompensationAttempt int
+	LastIdempotencyKey  string
+	StartedAt           time.Time
+	FinishedAt          time.Time
+	ErrorMsg            string
 	// TODO: use generics instead of map[string]any
 	Data map[string]any // step-scoped stored values (serialized by Store)
 }
