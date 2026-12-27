@@ -12,21 +12,20 @@ var _ messaging.CommandBusReplier = (*JetStreamCommandBus)(nil)
 var _ messaging.CommandConsumerReplier = (*JetStreamCommandBus)(nil)
 
 type JetStreamCommandBus struct {
-	JetStreamMessageBus
+	*JetStreamMessageBus
 }
 
 func NewJetStreamCommandBus(
 	publisher *JetStreamMessagePublisher,
 	consumer *JetStreamMessageConsumer[jetstream.ConsumerConfig],
-) JetStreamCommandBus {
-	jmb := NewJetStreamMessageBus(publisher, consumer)
-	return JetStreamCommandBus{
-		JetStreamMessageBus: jmb,
+) *JetStreamCommandBus {
+	return &JetStreamCommandBus{
+		JetStreamMessageBus: NewJetStreamMessageBus(publisher, consumer),
 	}
 }
 
 // Dispatch implements messaging.CommandDispatcher.
-func (p JetStreamCommandBus) Dispatch(ctx context.Context, commands ...messaging.Command) error {
+func (p *JetStreamCommandBus) Dispatch(ctx context.Context, commands ...messaging.Command) error {
 	msgs := make([]messaging.Message, len(commands))
 	for i, e := range commands {
 		msgs[i] = e
@@ -34,13 +33,13 @@ func (p JetStreamCommandBus) Dispatch(ctx context.Context, commands ...messaging
 	return p.Publish(ctx, msgs...)
 }
 
-// DispatchRequest implements messaging.CommandBusRequester.
-func (p JetStreamCommandBus) DispatchRequest(ctx context.Context, cmd messaging.Command) (messaging.Message, error) {
+// DispatchRequest implements messaging.CommandDispatcherReplier.
+func (p *JetStreamCommandBus) DispatchRequest(ctx context.Context, cmd messaging.Command) (messaging.Message, error) {
 	return p.PublishRequest(ctx, cmd)
 }
 
 // Subscribe implements messaging.CommandConsumer.
-func (p JetStreamCommandBus) Subscribe(
+func (p *JetStreamCommandBus) Subscribe(
 	ctx context.Context,
 	handler messaging.MessageHandler[messaging.Command],
 ) (messaging.UnsubscribeFunc, error) {
@@ -54,8 +53,8 @@ func (p JetStreamCommandBus) Subscribe(
 	return p.JetStreamMessageBus.Subscribe(ctx, wrappedHandler)
 }
 
-// SubscribeWithReply implements messaging.CommandConsumerWithReply.
-func (p JetStreamCommandBus) SubscribeWithReply(
+// SubscribeWithReply implements messaging.CommandConsumerReplier.
+func (p *JetStreamCommandBus) SubscribeWithReply(
 	ctx context.Context,
 	handler messaging.MessageHandlerWithReply[messaging.Command, messaging.CommandReply],
 ) (messaging.UnsubscribeFunc, error) {

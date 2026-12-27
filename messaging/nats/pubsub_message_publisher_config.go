@@ -9,7 +9,7 @@ import (
 )
 
 type PubSubMessagePublisherConfig struct {
-	// MaxReplyWait is the maximum time to wait for a reply. If zero, a default of 2 seconds is used.
+	// MaxReplyWait is the maximum time to wait for a reply. If zero, a default of 10 seconds is used.
 	MaxReplyWait time.Duration
 	// SubjectBuilder is a function that builds the subject for a given message.
 	// If nil, DefaultSubjectBuilder is used.
@@ -17,8 +17,7 @@ type PubSubMessagePublisherConfig struct {
 	// ReplySubjectBuilder is a function that builds the reply subject for a given message.
 	// If nil, DefaultSubjectBuilder is used.
 	ReplySubjectBuilder SubjectBuilder
-	// ErrorHandler is a custom error handler for the PubSubMessagePublisher.	ErrorHandler messaging.ErrorHandler
-	// RetryAttempts is the number of retry attempts for publishing a message.
+	// ErrorHandler is a custom error handler for the PubSubMessagePublisher.
 	ErrorHandler messaging.ErrorHandler
 	// Serializer is the message serializer to use for publishing messages.
 	// If nil, a default JSON serializer is used.
@@ -31,7 +30,7 @@ type PubSubMessagePublisherConfig struct {
 	OTELPropagator propagation.TextMapPropagator
 }
 
-func NewPubSubMessagePublisherConfig(opts ...PubSubMessagePublisherConfiger) PubSubMessagePublisherConfig {
+func NewPubSubMessagePublisherConfig(opts ...PubSubPublisherOption) PubSubMessagePublisherConfig {
 	cfg := defaultPubSubMessagePublisherConfig()
 	for _, opt := range opts {
 		opt(cfg)
@@ -51,51 +50,51 @@ func defaultPubSubMessagePublisherConfig() *PubSubMessagePublisherConfig {
 	}
 }
 
-type PubSubMessagePublisherConfiger func(*PubSubMessagePublisherConfig)
+type PubSubPublisherOption func(*PubSubMessagePublisherConfig)
 
-func WithPubSubPublisherMaxReplyWait(maxWait time.Duration) PubSubMessagePublisherConfiger {
+func WithPubSubPublisherMaxReplyWait(maxWait time.Duration) PubSubPublisherOption {
 	return func(cfg *PubSubMessagePublisherConfig) {
 		cfg.MaxReplyWait = maxWait
 	}
 }
 
 // WithPubSubPublisherSubjectBuilder sets a custom SubjectBuilder for the PubSubMessagePublisher.
-func WithPubSubPublisherSubjectBuilder(sb SubjectBuilder) PubSubMessagePublisherConfiger {
+func WithPubSubPublisherSubjectBuilder(sb SubjectBuilder) PubSubPublisherOption {
 	return func(cfg *PubSubMessagePublisherConfig) {
 		cfg.SubjectBuilder = sb
 	}
 }
 
 // WithPubSubPublisherReplySubjectBuilder sets a custom ReplySubjectBuilder for the PubSubMessagePublisher.
-func WithPubSubPublisherReplySubjectBuilder(rsb SubjectBuilder) PubSubMessagePublisherConfiger {
+func WithPubSubPublisherReplySubjectBuilder(rsb SubjectBuilder) PubSubPublisherOption {
 	return func(cfg *PubSubMessagePublisherConfig) {
 		cfg.ReplySubjectBuilder = rsb
 	}
 }
 
 // WithPubSubPublisherErrorHandler sets a custom ErrorHandler for the PubSubMessagePublisher.
-func WithPubSubPublisherErrorHandler(eh messaging.ErrorHandler) PubSubMessagePublisherConfiger {
+func WithPubSubPublisherErrorHandler(eh messaging.ErrorHandler) PubSubPublisherOption {
 	return func(cfg *PubSubMessagePublisherConfig) {
 		cfg.ErrorHandler = eh
 	}
 }
 
 // WithPubSubPublisherSerializer sets a custom MessageSerializer for the PubSubMessagePublisher.
-func WithPubSubPublisherSerializer(serializer messaging.MessageSerializer) PubSubMessagePublisherConfiger {
+func WithPubSubPublisherSerializer(serializer messaging.MessageSerializer) PubSubPublisherOption {
 	return func(cfg *PubSubMessagePublisherConfig) {
 		cfg.Serializer = serializer
 	}
 }
 
 // WithPubSubPublisherDeserializer sets a custom MessageDeserializer for the PubSubMessagePublisher.
-func WithPubSubPublisherDeserializer(deserializer messaging.MessageDeserializer) PubSubMessagePublisherConfiger {
+func WithPubSubPublisherDeserializer(deserializer messaging.MessageDeserializer) PubSubPublisherOption {
 	return func(cfg *PubSubMessagePublisherConfig) {
 		cfg.Deserializer = deserializer
 	}
 }
 
 // WithPubSubPublisherOTELPropagator sets a custom OpenTelemetry propagator for the PubSubMessagePublisher.
-func WithPubSubPublisherOTELPropagator(propagator propagation.TextMapPropagator) PubSubMessagePublisherConfiger {
+func WithPubSubPublisherOTELPropagator(propagator propagation.TextMapPropagator) PubSubPublisherOption {
 	return func(cfg *PubSubMessagePublisherConfig) {
 		cfg.OTELPropagator = propagator
 	}

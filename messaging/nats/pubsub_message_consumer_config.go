@@ -1,8 +1,6 @@
 package messagingnats
 
 import (
-	"time"
-
 	"github.com/xfrr/go-cqrsify/messaging"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
@@ -13,14 +11,9 @@ type PubSubMessageConsumerConfig struct {
 	Subject string
 	// QueueGroup is an optional NATS queue group name for load-balanced consumption.
 	QueueGroup string
-	// MaxReplyWait is the maximum time to wait for a reply. If zero, a default of 2 seconds is used.
-	MaxReplyWait time.Duration
-	// SubjectBuilder is a function that builds the subject for a given message.
-	// If nil, DefaultSubjectBuilder is used.
-	SubjectBuilder SubjectBuilder
-	// ErrorHandler is a custom error handler subscribe for errors occurring during message consumption.
+	// ErrorHandler is a custom error handler for errors occurring during message consumption.
 	ErrorHandler messaging.ErrorHandler
-	// Serializer is the message serializer to use for receiving messages.
+	// Serializer is the message serializer to use for reply messages.
 	// If nil, a default JSON serializer is used.
 	Serializer messaging.MessageSerializer
 	// Deserializer is the message deserializer to use for receiving messages.
@@ -31,7 +24,7 @@ type PubSubMessageConsumerConfig struct {
 	OTELPropagator propagation.TextMapPropagator
 }
 
-func NewPubSubMessageConsumerConfig(opts ...PubSubMessageConsumerConfiger) PubSubMessageConsumerConfig {
+func NewPubSubMessageConsumerConfig(opts ...PubSubConsumerOption) PubSubMessageConsumerConfig {
 	cfg := defaultPubSubMessageConsumerConfig()
 	for _, opt := range opts {
 		opt(cfg)
@@ -41,8 +34,6 @@ func NewPubSubMessageConsumerConfig(opts ...PubSubMessageConsumerConfiger) PubSu
 
 func defaultPubSubMessageConsumerConfig() *PubSubMessageConsumerConfig {
 	return &PubSubMessageConsumerConfig{
-		MaxReplyWait:   defaultMaxReplyWait,
-		SubjectBuilder: defaultSubjectBuilder,
 		ErrorHandler:   messaging.DefaultErrorHandler,
 		Serializer:     messaging.DefaultJSONSerializer,
 		Deserializer:   messaging.DefaultJSONDeserializer,
@@ -50,58 +41,45 @@ func defaultPubSubMessageConsumerConfig() *PubSubMessageConsumerConfig {
 	}
 }
 
-type PubSubMessageConsumerConfiger func(*PubSubMessageConsumerConfig)
-
-func WithPubSubConsumerMaxReplyWait(maxWait time.Duration) PubSubMessageConsumerConfiger {
-	return func(cfg *PubSubMessageConsumerConfig) {
-		cfg.MaxReplyWait = maxWait
-	}
-}
-
-// WithPubSubConsumerSubjectBuilder sets a custom SubjectBuilder for the PubSubMessageConsumer.
-func WithPubSubConsumerSubjectBuilder(sb SubjectBuilder) PubSubMessageConsumerConfiger {
-	return func(cfg *PubSubMessageConsumerConfig) {
-		cfg.SubjectBuilder = sb
-	}
-}
+type PubSubConsumerOption func(*PubSubMessageConsumerConfig)
 
 // WithPubSubConsumerErrorHandler sets a custom ErrorHandler for the PubSubMessageConsumer.
-func WithPubSubConsumerErrorHandler(eh messaging.ErrorHandler) PubSubMessageConsumerConfiger {
+func WithPubSubConsumerErrorHandler(eh messaging.ErrorHandler) PubSubConsumerOption {
 	return func(cfg *PubSubMessageConsumerConfig) {
 		cfg.ErrorHandler = eh
 	}
 }
 
 // WithPubSubConsumerSubject sets the NATS subject to subscribe to.
-func WithPubSubConsumerSubject(subject string) PubSubMessageConsumerConfiger {
+func WithPubSubConsumerSubject(subject string) PubSubConsumerOption {
 	return func(cfg *PubSubMessageConsumerConfig) {
 		cfg.Subject = subject
 	}
 }
 
 // WithPubSubConsumerQueueGroup sets the NATS queue group for load-balanced consumption.
-func WithPubSubConsumerQueueGroup(queueGroup string) PubSubMessageConsumerConfiger {
+func WithPubSubConsumerQueueGroup(queueGroup string) PubSubConsumerOption {
 	return func(cfg *PubSubMessageConsumerConfig) {
 		cfg.QueueGroup = queueGroup
 	}
 }
 
 // WithPubSubConsumerMessageSerializer sets a custom Serializer for the PubSubMessageConsumer.
-func WithPubSubConsumerMessageSerializer(serializer messaging.MessageSerializer) PubSubMessageConsumerConfiger {
+func WithPubSubConsumerMessageSerializer(serializer messaging.MessageSerializer) PubSubConsumerOption {
 	return func(cfg *PubSubMessageConsumerConfig) {
 		cfg.Serializer = serializer
 	}
 }
 
 // WithPubSubConsumerMessageDeserializer sets a custom Deserializer for the PubSubMessageConsumer.
-func WithPubSubConsumerMessageDeserializer(deserializer messaging.MessageDeserializer) PubSubMessageConsumerConfiger {
+func WithPubSubConsumerMessageDeserializer(deserializer messaging.MessageDeserializer) PubSubConsumerOption {
 	return func(cfg *PubSubMessageConsumerConfig) {
 		cfg.Deserializer = deserializer
 	}
 }
 
 // WithPubSubConsumerOTELPropagator sets the OpenTelemetry propagator for the consumer.
-func WithPubSubConsumerOTELPropagator(propagator propagation.TextMapPropagator) PubSubMessageConsumerConfiger {
+func WithPubSubConsumerOTELPropagator(propagator propagation.TextMapPropagator) PubSubConsumerOption {
 	return func(cfg *PubSubMessageConsumerConfig) {
 		cfg.OTELPropagator = propagator
 	}

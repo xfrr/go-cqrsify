@@ -36,7 +36,7 @@ func NewJetStreamMessageConsumer(
 	ctx context.Context,
 	js jetstream.JetStream,
 	streamName string,
-	opts ...JetStreamMessageConsumerConfiger[jetstream.ConsumerConfig],
+	opts ...JetStreamConsumerOption[jetstream.ConsumerConfig],
 ) (*JetStreamMessageConsumer[jetstream.ConsumerConfig], error) {
 	if err := validateInputs(js, streamName); err != nil {
 		return nil, err
@@ -56,7 +56,7 @@ func NewJetStreamOrderedMessageConsumer(
 	ctx context.Context,
 	js jetstream.JetStream,
 	streamName string,
-	opts ...JetStreamMessageConsumerConfiger[jetstream.OrderedConsumerConfig],
+	opts ...JetStreamConsumerOption[jetstream.OrderedConsumerConfig],
 ) (*JetStreamMessageConsumer[jetstream.OrderedConsumerConfig], error) {
 	if err := validateInputs(js, streamName); err != nil {
 		return nil, err

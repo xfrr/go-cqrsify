@@ -6,34 +6,28 @@ import (
 	"github.com/xfrr/go-cqrsify/messaging"
 )
 
-// Ensure PubSubMessageBus implements the MessageBus interface.
+// Ensure PubSubQueryBus implements QueryBus.
 var _ messaging.QueryBus = (*PubSubQueryBus)(nil)
 
-// PubSubMessageBus is a NATS-based implementation of the MessageBus interface.
-// It provides methods for publishing and subscribing to messages using NATS as the underlying message bus.
+// PubSubQueryBus is a NATS core Pub/Sub implementation of QueryBus.
 type PubSubQueryBus struct {
-	PubSubMessageBus
+	*PubSubMessageBus
 }
 
 func NewPubSubQueryBus(
 	pubSubPublisher *PubSubMessagePublisher,
 	pubSubConsumer *PubSubMessageConsumer,
-) PubSubQueryBus {
-	return PubSubQueryBus{
+) *PubSubQueryBus {
+	return &PubSubQueryBus{
 		PubSubMessageBus: NewPubSubMessageBus(pubSubPublisher, pubSubConsumer),
 	}
 }
 
-func (p PubSubQueryBus) Request(ctx context.Context, query messaging.Query) (messaging.Message, error) {
-	res, err := p.PublishRequest(ctx, query)
-	if err != nil {
-		return nil, err
-	}
-
-	return res, nil
+func (p *PubSubQueryBus) Request(ctx context.Context, query messaging.Query) (messaging.Message, error) {
+	return p.PublishRequest(ctx, query)
 }
 
-func (p PubSubQueryBus) Subscribe(ctx context.Context, h messaging.MessageHandlerWithReply[messaging.Query, messaging.QueryReply]) (messaging.UnsubscribeFunc, error) {
+func (p *PubSubQueryBus) Subscribe(ctx context.Context, h messaging.MessageHandlerWithReply[messaging.Query, messaging.QueryReply]) (messaging.UnsubscribeFunc, error) {
 	wrappedHandler := messaging.MessageHandlerWithReplyFn[messaging.Message, messaging.QueryReply](func(ctx context.Context, msg messaging.Message) (messaging.QueryReply, error) {
 		query, ok := msg.(messaging.Query)
 		if !ok {

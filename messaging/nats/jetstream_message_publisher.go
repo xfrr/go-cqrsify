@@ -28,7 +28,7 @@ type JetStreamMessagePublisher struct {
 func NewJetStreamMessagePublisher(
 	js jetstream.JetStream,
 	streamName string,
-	opts ...JetStreamMessagePublisherConfiger,
+	opts ...JetStreamPublisherOption,
 ) (*JetStreamMessagePublisher, error) {
 	if err := validateInputs(js, streamName); err != nil {
 		return nil, err

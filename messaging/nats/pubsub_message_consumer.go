@@ -24,7 +24,7 @@ type PubSubMessageConsumer struct {
 
 func NewPubSubMessageConsumer(
 	conn *nats.Conn,
-	opts ...PubSubMessageConsumerConfiger,
+	opts ...PubSubConsumerOption,
 ) (*PubSubMessageConsumer, error) {
 	if conn == nil {
 		return nil, errors.New("nats connection cannot be nil")

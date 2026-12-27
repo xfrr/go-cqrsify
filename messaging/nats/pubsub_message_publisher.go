@@ -18,7 +18,7 @@ type PubSubMessagePublisher struct {
 
 func NewPubSubMessagePublisher(
 	conn *nats.Conn,
-	opts ...PubSubMessagePublisherConfiger,
+	opts ...PubSubPublisherOption,
 ) (*PubSubMessagePublisher, error) {
 	if conn == nil {
 		return nil, errors.New("nats connection cannot be nil")

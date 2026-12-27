@@ -4,11 +4,13 @@ import (
 	"github.com/xfrr/go-cqrsify/messaging"
 )
 
-// Ensure PubSubMessageBus implements the MessageBus interface.
-var _ messaging.MessageBus = (*PubSubMessageBus)(nil)
+// Ensure PubSubMessageBus implements MessageBus and MessageBusReplier.
+var (
+	_ messaging.MessageBus        = (*PubSubMessageBus)(nil)
+	_ messaging.MessageBusReplier = (*PubSubMessageBus)(nil)
+)
 
-// PubSubMessageBus is a NATS-based implementation of the MessageBus interface.
-// It provides methods for publishing and subscribing to messages using NATS as the underlying message bus.
+// PubSubMessageBus is a NATS core Pub/Sub implementation of MessageBus and MessageBusReplier.
 type PubSubMessageBus struct {
 	*PubSubMessagePublisher
 	*PubSubMessageConsumer
@@ -17,8 +19,8 @@ type PubSubMessageBus struct {
 func NewPubSubMessageBus(
 	pubSubPublisher *PubSubMessagePublisher,
 	pubSubConsumer *PubSubMessageConsumer,
-) PubSubMessageBus {
-	return PubSubMessageBus{
+) *PubSubMessageBus {
+	return &PubSubMessageBus{
 		PubSubMessagePublisher: pubSubPublisher,
 		PubSubMessageConsumer:  pubSubConsumer,
 	}

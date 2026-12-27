@@ -9,25 +9,25 @@ import (
 
 var _ messaging.QueryBus = (*JetStreamQueryBus)(nil)
 
+// JetStreamQueryBus is a NATS JetStream implementation of QueryBus.
 type JetStreamQueryBus struct {
-	JetStreamMessageBus
+	*JetStreamMessageBus
 }
 
 func NewJetStreamQueryBus(
 	publisher *JetStreamMessagePublisher,
 	consumer *JetStreamMessageConsumer[jetstream.ConsumerConfig],
-) JetStreamQueryBus {
-	jmb := NewJetStreamMessageBus(publisher, consumer)
-	return JetStreamQueryBus{
-		JetStreamMessageBus: jmb,
+) *JetStreamQueryBus {
+	return &JetStreamQueryBus{
+		JetStreamMessageBus: NewJetStreamMessageBus(publisher, consumer),
 	}
 }
 
-func (p JetStreamQueryBus) Request(ctx context.Context, query messaging.Query) (messaging.Message, error) {
+func (p *JetStreamQueryBus) Request(ctx context.Context, query messaging.Query) (messaging.Message, error) {
 	return p.PublishRequest(ctx, query)
 }
 
-func (p JetStreamQueryBus) Subscribe(ctx context.Context, h messaging.MessageHandlerWithReply[messaging.Query, messaging.QueryReply]) (messaging.UnsubscribeFunc, error) {
+func (p *JetStreamQueryBus) Subscribe(ctx context.Context, h messaging.MessageHandlerWithReply[messaging.Query, messaging.QueryReply]) (messaging.UnsubscribeFunc, error) {
 	wrappedHandler := messaging.MessageHandlerWithReplyFn[messaging.Message, messaging.QueryReply](func(ctx context.Context, msg messaging.Message) (messaging.QueryReply, error) {
 		query, ok := msg.(messaging.Query)
 		if !ok {

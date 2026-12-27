@@ -6,26 +6,25 @@ import (
 	"github.com/xfrr/go-cqrsify/messaging"
 )
 
-// Ensure PubSubMessageBus implements the MessageBus interface.
-var _ messaging.MessageBus = (*PubSubMessageBus)(nil)
+// Ensure PubSubEventBus implements EventBus.
+var _ messaging.EventBus = (*PubSubEventBus)(nil)
 
-// PubSubMessageBus is a NATS-based implementation of the MessageBus interface.
-// It provides methods for publishing and subscribing to messages using NATS as the underlying message bus.
+// PubSubEventBus is a NATS core Pub/Sub implementation of EventBus.
 type PubSubEventBus struct {
-	PubSubMessageBus
+	*PubSubMessageBus
 }
 
 func NewPubSubEventBus(
 	pubSubPublisher *PubSubMessagePublisher,
 	pubSubConsumer *PubSubMessageConsumer,
-) PubSubEventBus {
-	return PubSubEventBus{
+) *PubSubEventBus {
+	return &PubSubEventBus{
 		PubSubMessageBus: NewPubSubMessageBus(pubSubPublisher, pubSubConsumer),
 	}
 }
 
-// Publish implements messaging.MessageBus.
-func (p PubSubEventBus) Publish(ctx context.Context, events ...messaging.Event) error {
+// Publish implements messaging.EventPublisher.
+func (p *PubSubEventBus) Publish(ctx context.Context, events ...messaging.Event) error {
 	msgs := make([]messaging.Message, len(events))
 	for i, e := range events {
 		msgs[i] = e
@@ -33,8 +32,8 @@ func (p PubSubEventBus) Publish(ctx context.Context, events ...messaging.Event) 
 	return p.PubSubMessageBus.Publish(ctx, msgs...)
 }
 
-// Subscribe implements messaging.MessageBus.
-func (p PubSubEventBus) Subscribe(ctx context.Context, handler messaging.MessageHandler[messaging.Event]) (messaging.UnsubscribeFunc, error) {
+// Subscribe implements messaging.EventConsumer.
+func (p *PubSubEventBus) Subscribe(ctx context.Context, handler messaging.MessageHandler[messaging.Event]) (messaging.UnsubscribeFunc, error) {
 	wrappedHandler := messaging.MessageHandlerFn[messaging.Message](func(ctx context.Context, msg messaging.Message) error {
 		event, ok := msg.(messaging.Event)
 		if !ok {

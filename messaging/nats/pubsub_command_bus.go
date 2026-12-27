@@ -6,27 +6,28 @@ import (
 	"github.com/xfrr/go-cqrsify/messaging"
 )
 
-// Ensure PubSubMessageBus implements the MessageBus interface.
-var _ messaging.CommandBus = (*PubSubCommandBus)(nil)
-var _ messaging.CommandBusReplier = (*PubSubCommandBus)(nil)
-var _ messaging.CommandConsumerReplier = (*PubSubCommandBus)(nil)
+// Ensure PubSubCommandBus implements CommandBus and CommandBusReplier.
+var (
+	_ messaging.CommandBus             = (*PubSubCommandBus)(nil)
+	_ messaging.CommandBusReplier      = (*PubSubCommandBus)(nil)
+	_ messaging.CommandConsumerReplier = (*PubSubCommandBus)(nil)
+)
 
-// PubSubMessageBus is a NATS-based implementation of the MessageBus interface.
-// It provides methods for publishing and subscribing to messages using NATS as the underlying message bus.
+// PubSubCommandBus is a NATS core Pub/Sub implementation of CommandBus and CommandBusReplier.
 type PubSubCommandBus struct {
-	PubSubMessageBus
+	*PubSubMessageBus
 }
 
 func NewPubSubCommandBus(
 	publisher *PubSubMessagePublisher,
 	consumer *PubSubMessageConsumer,
-) PubSubCommandBus {
-	return PubSubCommandBus{
+) *PubSubCommandBus {
+	return &PubSubCommandBus{
 		PubSubMessageBus: NewPubSubMessageBus(publisher, consumer),
 	}
 }
 
-func (p PubSubCommandBus) Dispatch(ctx context.Context, commands ...messaging.Command) error {
+func (p *PubSubCommandBus) Dispatch(ctx context.Context, commands ...messaging.Command) error {
 	msgs := make([]messaging.Message, len(commands))
 	for i, e := range commands {
 		msgs[i] = e
@@ -34,15 +35,11 @@ func (p PubSubCommandBus) Dispatch(ctx context.Context, commands ...messaging.Co
 	return p.Publish(ctx, msgs...)
 }
 
-func (p PubSubCommandBus) DispatchRequest(ctx context.Context, command messaging.Command) (messaging.Message, error) {
-	reply, err := p.PublishRequest(ctx, command)
-	if err != nil {
-		return nil, err
-	}
-	return reply, nil
+func (p *PubSubCommandBus) DispatchRequest(ctx context.Context, command messaging.Command) (messaging.Message, error) {
+	return p.PublishRequest(ctx, command)
 }
 
-func (p PubSubCommandBus) Subscribe(ctx context.Context, handler messaging.MessageHandler[messaging.Command]) (messaging.UnsubscribeFunc, error) {
+func (p *PubSubCommandBus) Subscribe(ctx context.Context, handler messaging.MessageHandler[messaging.Command]) (messaging.UnsubscribeFunc, error) {
 	wrappedHandler := messaging.MessageHandlerFn[messaging.Message](func(ctx context.Context, msg messaging.Message) error {
 		command, ok := msg.(messaging.Command)
 		if !ok {
@@ -53,7 +50,7 @@ func (p PubSubCommandBus) Subscribe(ctx context.Context, handler messaging.Messa
 	return p.PubSubMessageBus.Subscribe(ctx, wrappedHandler)
 }
 
-func (p PubSubCommandBus) SubscribeWithReply(
+func (p *PubSubCommandBus) SubscribeWithReply(
 	ctx context.Context,
 	handler messaging.MessageHandlerWithReply[messaging.Command, messaging.CommandReply],
 ) (messaging.UnsubscribeFunc, error) {

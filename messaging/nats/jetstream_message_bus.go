@@ -12,11 +12,13 @@ const (
 	replyErrorHeaderKey = "Cqrsify-Reply-Error"
 )
 
-// Ensure JetstreamMessageBus implements the MessageBus interface.
-var _ messaging.MessageBus = (*JetStreamMessageBus)(nil)
+// Ensure JetStreamMessageBus implements MessageBus and MessageBusReplier.
+var (
+	_ messaging.MessageBus        = (*JetStreamMessageBus)(nil)
+	_ messaging.MessageBusReplier = (*JetStreamMessageBus)(nil)
+)
 
-// JetStreamMessageBus is a NATS-based implementation of the MessageBus interface.
-// It provides methods for publishing and subscribing to messages using NATS JetStream as the underlying message bus.
+// JetStreamMessageBus is a NATS JetStream implementation of MessageBus and MessageBusReplier.
 type JetStreamMessageBus struct {
 	*JetStreamMessagePublisher
 	*JetStreamMessageConsumer[jetstream.ConsumerConfig]
@@ -25,8 +27,8 @@ type JetStreamMessageBus struct {
 func NewJetStreamMessageBus(
 	publisher *JetStreamMessagePublisher,
 	consumer *JetStreamMessageConsumer[jetstream.ConsumerConfig],
-) JetStreamMessageBus {
-	return JetStreamMessageBus{
+) *JetStreamMessageBus {
+	return &JetStreamMessageBus{
 		JetStreamMessagePublisher: publisher,
 		JetStreamMessageConsumer:  consumer,
 	}

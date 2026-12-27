@@ -21,7 +21,7 @@ type JetStreamMessagePublisherConfig struct {
 	RetryAttempts int
 	// RetryDelay is the delay between retry attempts. If zero, no delay is applied.
 	RetryDelay time.Duration
-	// MaxReplyWait is the maximum time to wait for a reply. If zero, a default of 2 seconds is used.
+	// MaxReplyWait is the maximum time to wait for a reply. If zero, a default of 10 seconds is used.
 	MaxReplyWait time.Duration
 	// StreamTTL is the global time-to-live for messages. If zero, messages do not expire.
 	// Note: This requires the stream to be configured with a MaxAge policy that respects message TTL.
@@ -48,7 +48,7 @@ type JetStreamMessagePublisherConfig struct {
 	OTELPropagator propagation.TextMapPropagator
 }
 
-func NewJetStreamMessagePublisherConfig(opts ...JetStreamMessagePublisherConfiger) JetStreamMessagePublisherConfig {
+func NewJetStreamMessagePublisherConfig(opts ...JetStreamPublisherOption) JetStreamMessagePublisherConfig {
 	cfg := defaultJetStreamMessagePublisherConfig()
 	for _, opt := range opts {
 		opt(cfg)
@@ -71,38 +71,38 @@ func defaultJetStreamMessagePublisherConfig() *JetStreamMessagePublisherConfig {
 	}
 }
 
-type JetStreamMessagePublisherConfiger func(*JetStreamMessagePublisherConfig)
+type JetStreamPublisherOption func(*JetStreamMessagePublisherConfig)
 
 // WithJetStreamPublishRetryAttempts sets the number of retry attempts for publishing a message.
-func WithJetStreamPublishRetryAttempts(attempts int) JetStreamMessagePublisherConfiger {
+func WithJetStreamPublishRetryAttempts(attempts int) JetStreamPublisherOption {
 	return func(cfg *JetStreamMessagePublisherConfig) {
 		cfg.RetryAttempts = attempts
 	}
 }
 
 // WithJetStreamPublishRetryDelay sets the delay between retry attempts.
-func WithJetStreamPublishRetryDelay(delay time.Duration) JetStreamMessagePublisherConfiger {
+func WithJetStreamPublishRetryDelay(delay time.Duration) JetStreamPublisherOption {
 	return func(cfg *JetStreamMessagePublisherConfig) {
 		cfg.RetryDelay = delay
 	}
 }
 
 // WithJetStreamPublishStreamTTL sets the global time-to-live for all messages.
-func WithJetStreamPublishStreamTTL(ttl time.Duration) JetStreamMessagePublisherConfiger {
+func WithJetStreamPublishStreamTTL(ttl time.Duration) JetStreamPublisherOption {
 	return func(cfg *JetStreamMessagePublisherConfig) {
 		cfg.StreamTTL = ttl
 	}
 }
 
 // WithJetStreamPublishMaxReplyWait sets the maximum time to wait for a reply.
-func WithJetStreamPublishMaxReplyWait(maxWait time.Duration) JetStreamMessagePublisherConfiger {
+func WithJetStreamPublishMaxReplyWait(maxWait time.Duration) JetStreamPublisherOption {
 	return func(cfg *JetStreamMessagePublisherConfig) {
 		cfg.MaxReplyWait = maxWait
 	}
 }
 
 // WithJetStreamPublishMessageTTL sets the time-to-live for a specific message type.
-func WithJetStreamPublishMessageTTL(messageType string, ttl time.Duration) JetStreamMessagePublisherConfiger {
+func WithJetStreamPublishMessageTTL(messageType string, ttl time.Duration) JetStreamPublisherOption {
 	return func(cfg *JetStreamMessagePublisherConfig) {
 		if cfg.MessageTTLMapping == nil {
 			cfg.MessageTTLMapping = make(map[string]time.Duration)
@@ -112,35 +112,35 @@ func WithJetStreamPublishMessageTTL(messageType string, ttl time.Duration) JetSt
 }
 
 // WithJetStreamPublishSubjectBuilder sets the subject builder function for the publisher.
-func WithJetStreamPublishSubjectBuilder(builder SubjectBuilderFunc) JetStreamMessagePublisherConfiger {
+func WithJetStreamPublishSubjectBuilder(builder SubjectBuilder) JetStreamPublisherOption {
 	return func(cfg *JetStreamMessagePublisherConfig) {
 		cfg.SubjectBuilder = builder
 	}
 }
 
 // WithJetStreamPublishReplySubjectBuilder sets the reply subject builder function for the publisher.
-func WithJetStreamPublishReplySubjectBuilder(builder SubjectBuilderFunc) JetStreamMessagePublisherConfiger {
+func WithJetStreamPublishReplySubjectBuilder(builder SubjectBuilder) JetStreamPublisherOption {
 	return func(cfg *JetStreamMessagePublisherConfig) {
 		cfg.ReplySubjectBuilder = builder
 	}
 }
 
 // WithJetStreamPublishMessageSerializer sets the message serializer for the publisher.
-func WithJetStreamPublishMessageSerializer(serializer messaging.MessageSerializer) JetStreamMessagePublisherConfiger {
+func WithJetStreamPublishMessageSerializer(serializer messaging.MessageSerializer) JetStreamPublisherOption {
 	return func(cfg *JetStreamMessagePublisherConfig) {
 		cfg.Serializer = serializer
 	}
 }
 
 // WithJetStreamPublishMessageDeserializer sets the message deserializer for the publisher.
-func WithJetStreamPublishMessageDeserializer(deserializer messaging.MessageDeserializer) JetStreamMessagePublisherConfiger {
+func WithJetStreamPublishMessageDeserializer(deserializer messaging.MessageDeserializer) JetStreamPublisherOption {
 	return func(cfg *JetStreamMessagePublisherConfig) {
 		cfg.Deserializer = deserializer
 	}
 }
 
 // WithJetStreamPublishOTELPropagator sets the OpenTelemetry propagator for the publisher.
-func WithJetStreamPublishOTELPropagator(propagator propagation.TextMapPropagator) JetStreamMessagePublisherConfiger {
+func WithJetStreamPublishOTELPropagator(propagator propagation.TextMapPropagator) JetStreamPublisherOption {
 	return func(cfg *JetStreamMessagePublisherConfig) {
 		cfg.OTELPropagator = propagator
 	}
